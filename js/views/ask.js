@@ -1,0 +1,95 @@
+import { h, clear, fmtDate } from '../dom.js';
+import { answerLocal, answerFor, buildContext } from '../localask.js';
+import { fmtRM } from '../engine.js';
+import { button, pill, input } from '../ui.js';
+
+export const title = 'Ask';
+export const volatile = true;
+const msgs = [];
+let busy = false;
+
+const SUGGEST = ['RM300 shoes on Shopee tomorrow', 'isi minyak RM80 Sabtu', 'groceries 250'];
+
+function verdictBubble(v, label) {
+  const best = v.best;
+  return h('div', { class: 'bubble bot verdict' },
+    h('div', { class: 'bubble-label' }, pill(label, label === 'Offline answer' ? 'off' : 'ok')),
+    h('p', { class: 'verdict-head', text: v.headline }),
+    v.detail ? h('p', { text: v.detail }) : null,
+    v.reason ? h('p', { class: 'muted small', text: v.reason }) : null,
+    h('p', { class: 'muted small', text: `For ${v.parsed.category.toLowerCase()}, ${{ store: 'in store', online: 'online', auto: 'by auto-debit' }[v.parsed.channel]}, ${fmtDate(v.parsed.date, true)}.` }),
+    v.ranking.length > 1 ? h('ul', { class: 'list tight' }, v.ranking.slice(1, 3).map((r) => h('li', { class: 'row' }, h('span', { class: 'grow', text: r.card.name }), h('span', { class: 'num', text: fmtRM(r.reward) + (r.estimated ? ' est.' : '') })))) : null,
+    v.skip.length ? h('p', { class: 'muted small', text: `Cap full: ${v.skip.join(', ')}.` }) : null,
+    best && best.unknown ? h('p', { class: 'muted small' }, 'A rate is missing for this card.') : null);
+}
+
+export function render(ctx) {
+  const el = h('div', { class: 'ask-page' });
+  const log = h('div', { class: 'chat', id: 'chat', role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversation' });
+  const paint = () => {
+    clear(log);
+    if (!msgs.length) {
+      log.append(h('div', { class: 'chat-empty' },
+        h('p', { class: 'lead' }, 'Ask which card to use for something you plan to buy. I only answer card, cap and rebate questions.'),
+        ctx.configured() && ctx.online ? null : h('p', { class: 'muted' }, 'Offline answers use your saved rules on this phone. Connect your sheet to also ask Gemini.'),
+        h('div', { class: 'chips wrap' }, SUGGEST.map((s) => h('button', { type: 'button', class: 'chip', onclick: () => send(s) }, s)))));
+    }
+    for (const m of msgs) {
+      if (m.role === 'user') log.append(h('div', { class: 'bubble user', text: m.text }));
+      else if (m.kind === 'verdict') log.append(verdictBubble(m.verdict, m.label));
+      else log.append(h('div', { class: 'bubble bot' + (m.error ? ' err' : '') }, m.label ? h('div', { class: 'bubble-label' }, pill(m.label, m.error ? 'err' : 'ok')) : null, h('p', { text: m.text })));
+    }
+    if (busy) log.append(h('div', { class: 'bubble bot' }, h('p', { class: 'muted', id: 'thinking' }, 'Thinking')));
+    log.scrollTop = log.scrollHeight;
+  };
+  const field = input({ id: 'ask-input', placeholder: 'e.g. RM250 groceries on Saturday', 'aria-label': 'Your question', enterkeyhint: 'send', autocapitalize: 'sentences' });
+
+  async function send(text) {
+    text = String(text || '').trim();
+    if (!text || busy) return;
+    field.value = '';
+    msgs.push({ role: 'user', text });
+    busy = true; paint();
+    const today = ctx.today();
+    const local = (note) => {
+      const v = answerLocal(ctx.state, text, today);
+      msgs.push({ role: 'bot', kind: 'verdict', verdict: v, label: 'Offline answer' });
+      if (note) msgs.push({ role: 'bot', kind: 'text', text: note });
+    };
+    try {
+      if (!ctx.configured()) local('Connect your sheet in Settings to also ask Gemini.');
+      else if (!navigator.onLine) local();
+      else {
+        let parsed;
+        try {
+          const p = await ctx.sync.ask('parse', text, { today });
+          if (p.scope === 'other') { msgs.push({ role: 'bot', kind: 'text', label: 'Gemini', text: p.refusal }); busy = false; paint(); return; }
+          parsed = { amount: p.amount, category: p.category, channel: p.channel, date: p.date };
+        } catch (e) {
+          local(`Gemini was not available: ${e.message}`);
+          busy = false; paint(); return;
+        }
+        const v = answerFor(ctx.state, parsed);
+        msgs.push({ role: 'bot', kind: 'verdict', verdict: v, label: 'From your rules' });
+        paint();
+        try {
+          const a = await ctx.sync.ask('answer', text, buildContext(ctx.state, parsed, today));
+          msgs.push({ role: 'bot', kind: 'text', label: 'Gemini', text: a.text });
+        } catch (e) {
+          msgs.push({ role: 'bot', kind: 'text', label: 'Gemini unavailable', error: true, text: `${e.message} The answer above is from your own rules.` });
+        }
+      }
+    } catch (e) {
+      msgs.push({ role: 'bot', kind: 'text', error: true, label: 'Error', text: e.message || 'Something went wrong.' });
+    }
+    busy = false; paint();
+  }
+
+  const form = h('form', { class: 'ask-form', onsubmit: (e) => { e.preventDefault(); send(field.value); } },
+    h('label', { class: 'visually-hidden', for: 'ask-input' }, 'Your question'), field,
+    h('button', { type: 'submit', class: 'btn primary', id: 'ask-send', 'aria-label': 'Send' }, 'Send'));
+  el.append(log, form);
+  paint();
+  void button;
+  return { el, title };
+}
