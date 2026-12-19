@@ -91,9 +91,9 @@ export function render(ctx) {
   const offRow = h('div', { class: 'stack' });
   el.append(h('section', { class: 'panel', 'aria-labelledby': 's-off' }, h('h2', { id: 's-off' }, 'Offline'), offRow));
   const paintOff = async () => {
-    clear(offRow);
     let persisted = null;
     try { persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : null; } catch (e) { persisted = null; }
+    clear(offRow); // after the wait, so overlapping repaints cannot stack up
     offRow.append(...[
       h('p', { id: 'offline-status' }, off.ready ? pill('Offline ready', 'ok') : pill(off.supported === false ? 'Offline not supported here' : 'Getting ready for offline', 'off'), off.version ? h('span', { class: 'muted small', text: ` version ${off.version}` }) : null),
       h('p', { class: 'muted small' }, off.ready ? 'The app and receipt reader are saved on this phone. They work with no signal.' : 'The app files are still being saved. Stay online until this says Offline ready.'),
