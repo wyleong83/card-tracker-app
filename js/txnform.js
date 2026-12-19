@@ -1,0 +1,44 @@
+import { h } from './dom.js';
+import { CATEGORIES } from './engine.js';
+import { field, input, select, segmented, parseMoney } from './ui.js';
+
+const CHANNELS = [['store', 'In store'], ['online', 'Online'], ['auto', 'Auto-debit']];
+
+// Shared by Scan (confirm) and Log (edit). `check` marks fields the reader was unsure about.
+export function txnForm(ctx, v, { check = {}, idPrefix = 'tf' } = {}) {
+  const cards = ctx.live.cards.filter((c) => c.status !== 'archived' || c.id === v.cardId);
+  const merchant = input({ id: `${idPrefix}-merchant`, value: v.merchant || '', autocapitalize: 'words', placeholder: 'Shop name' });
+  const amount = input({ id: `${idPrefix}-amount`, inputmode: 'decimal', value: v.amount == null ? '' : Number(v.amount).toFixed(2), placeholder: '0.00' });
+  const date = input({ id: `${idPrefix}-date`, type: 'date', value: v.date || ctx.today() });
+  const card = select([['', 'Choose a card'], ...cards.map((c) => [c.id, c.status === 'archived' ? `${c.name} (archived)` : c.status === 'paused' ? `${c.name} (paused)` : c.name])], v.cardId || '', { id: `${idPrefix}-card` });
+  const cat = select(CATEGORIES, v.category || 'Other', { id: `${idPrefix}-category` });
+  const chan = segmented('How you paid', CHANNELS, v.channel || 'store');
+  const note = input({ id: `${idPrefix}-note`, value: v.note || '', placeholder: 'Optional', autocapitalize: 'sentences' });
+  const errs = h('p', { class: 'error', role: 'alert', id: `${idPrefix}-err`, hidden: true });
+  const el = h('div', { class: 'stack form' },
+    field('Shop', merchant, { check: check.merchant }),
+    h('div', { class: 'grid2' }, field('Amount (RM)', amount, { check: check.amount }), field('Date', date, { check: check.date })),
+    field('Card', card, { check: check.cardId }),
+    field('Category', cat, { check: check.category }),
+    h('div', { class: 'field' + (check.channel ? ' needs-check' : '') }, h('span', { class: 'lbl' }, 'Paid ', check.channel ? h('span', { class: 'check-tag' }, 'Check') : null), chan),
+    field('Note', note),
+    errs);
+  const api = {
+    el,
+    elements: { merchant, amount, date, card, cat, chan, note },
+    values() {
+      return { merchant: merchant.value.trim(), amount: parseMoney(amount.value), date: date.value, cardId: card.value, category: cat.value, channel: chan.get(), note: note.value.trim() };
+    },
+    validate() {
+      const x = api.values();
+      let msg = '';
+      if (!(x.amount > 0)) msg = 'Enter the amount, more than zero.';
+      else if (!/^\d{4}-\d{2}-\d{2}$/.test(x.date)) msg = 'Choose the date of the purchase.';
+      else if (!x.cardId) msg = 'Choose which card you used.';
+      errs.textContent = msg;
+      errs.hidden = !msg;
+      return msg ? null : x;
+    },
+  };
+  return api;
+}
