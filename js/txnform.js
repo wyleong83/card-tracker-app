@@ -1,6 +1,7 @@
 import { h } from './dom.js';
 import { CATEGORIES } from './engine.js';
 import { field, input, select, segmented, parseMoney } from './ui.js';
+import { scrub } from './safe.js';
 
 const CHANNELS = [['store', 'In store'], ['online', 'Online'], ['auto', 'Auto-debit']];
 
@@ -27,7 +28,7 @@ export function txnForm(ctx, v, { check = {}, idPrefix = 'tf' } = {}) {
     el,
     elements: { merchant, amount, date, card, cat, chan, note },
     values() {
-      return { merchant: merchant.value.trim(), amount: parseMoney(amount.value), date: date.value, cardId: card.value, category: cat.value, channel: chan.get(), note: note.value.trim() };
+      return { merchant: scrub(merchant.value).trim(), amount: parseMoney(amount.value), date: date.value, cardId: card.value, category: cat.value, channel: chan.get(), note: scrub(note.value).trim() };
     },
     validate() {
       const x = api.values();

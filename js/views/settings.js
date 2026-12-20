@@ -1,3 +1,4 @@
+import { APP_VERSION, EXPECTED_SCRIPT_VERSION, UPDATE_STEPS, compareScript } from '../version.js';
 import { h, clear, fmtDate } from '../dom.js';
 import { field, input, button, confirmSheet, pill } from '../ui.js';
 import { validateScriptUrl } from '../sync.js';
@@ -42,7 +43,7 @@ export function render(ctx) {
       button('Test', { id: 'set-test', onclick: async () => {
         if (!(await saveCfg())) return;
         say('Testing');
-        try { const r = await ctx.sync.ping(); say(`Connected to "${r.sheetName}".`); } catch (e) { say(e.message, true); }
+        try { const r = await ctx.sync.ping(); say(`Connected to "${r.sheetName}".`); paintScriptVersion(r.scriptVersion); } catch (e) { say(e.message, true); }
       } }),
       button('Sync now', { kind: 'primary', id: 'set-sync', onclick: async () => {
         if (!(await saveCfg())) return;
@@ -57,6 +58,21 @@ export function render(ctx) {
       } })),
     info));
   paintInfo();
+
+  // Versions: what is on this phone and what the sheet's script reports, so an out-of-date script is obvious.
+  const scriptLine = h('p', { id: 'ver-script' }, 'Script: checking');
+  const scriptHelp = h('p', { class: 'small', id: 'ver-help', hidden: true });
+  function paintScriptVersion(v) {
+    const st = compareScript(v);
+    scriptLine.textContent = `Script: ${v || 'older than 2026-12-20, no version'} (app expects ${EXPECTED_SCRIPT_VERSION})`;
+    scriptHelp.hidden = st === 'ok' || st === 'newer';
+    scriptHelp.textContent = st === 'ok' || st === 'newer' ? '' : `Your script is out of date, so some answers will be wrong. ${UPDATE_STEPS}`;
+    scriptLine.className = st === 'ok' || st === 'newer' ? '' : 'error';
+  }
+  el.append(h('section', { class: 'panel', id: 'ver-panel', 'aria-labelledby': 's-ver' }, h('h2', { id: 's-ver' }, 'Versions'),
+    h('p', { id: 'ver-app' }, `App: ${APP_VERSION}`), scriptLine, scriptHelp));
+  if (ctx.configured() && navigator.onLine) ctx.sync.ping().then((r) => paintScriptVersion(r.scriptVersion)).catch(() => { scriptLine.textContent = 'Script: could not check. Tap Test.'; });
+  else scriptLine.textContent = 'Script: connect your sheet to check.';
 
   el.append(h('section', { class: 'panel', 'aria-labelledby': 's-data' }, h('h2', { id: 's-data' }, 'Your data'),
     h('div', { class: 'row-wrap' },

@@ -1,6 +1,8 @@
 // Offline "which card" answers, and the context sent to Gemini. Uses engine.js only.
-import { recommend, capStatus, fmtRM, CATEGORIES, usedFirstReason, addDays } from './engine.js';
+import { recommend, capStatus, fmtRM, CATEGORIES, usedFirstReason, addDays, ledger, summary, round2 } from './engine.js';
 import { parseQuestion } from './parse.js';
+import { scrubDeep } from './safe.js';
+import { overviewFor } from './overview.js';
 
 export function answerLocal(state, question, today) {
   const parsed = parseQuestion(question, today);
@@ -30,7 +32,7 @@ export function answerFor(state, parsed) {
   return { parsed, perHundred, amount, ranking, caps, skip, best, headline, detail, reason };
 }
 
-// What Gemini may see: card names, rules, cap fill, today's date. No merchants, receipts or digits.
+// What Gemini may see for a "which card" question: card names, rules, cap fill, today's date. No merchants, receipts or digits.
 export function buildContext(state, parsed, today) {
   const answer = answerFor(state, parsed);
   const cards = (state.cards || []).filter((c) => !c.deleted && c.status !== 'archived').map((c) => ({
@@ -54,4 +56,50 @@ export function buildContext(state, parsed, today) {
     })),
     categories: CATEGORIES,
   };
+}
+
+// What Gemini may see for a question about your records: card name and bank, rebate rules, cap fill,
+// monthly totals, and recent purchases (date, shop, amount, card, category, rebate).
+// Never card digits, expiry dates, security codes, notes, receipts or ids. Every string is scrubbed again before it leaves.
+const MAX_PURCHASES = 300;
+const MAX_CHARS = 45000;
+const monthOf = (d, n) => { const [y, m] = d.slice(0, 7).split('-').map(Number); const t = y * 12 + (m - 1) - n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
+
+export function buildRecordsContext(state, today) {
+  const cards = (state.cards || []).filter((c) => !c.deleted);
+  const name = new Map(cards.map((c) => [c.id, c.name]));
+  const { byTxn } = ledger(state);
+  const live = (state.txns || []).filter((t) => !t.deleted).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  const months = [0, 1, 2].map((n) => monthOf(today, n));
+  const monthly = months.map((m) => {
+    const s = summary(state, m);
+    return {
+      month: m, spendRM: s.spend, rebateRM: s.reward,
+      byCard: Object.entries(s.byCard).map(([id, v]) => ({ card: name.get(id) || 'Unknown card', spendRM: v.spend, rebateRM: v.reward })),
+      byCategory: Object.entries(s.byCategory).map(([cat, v]) => ({ category: cat, spendRM: v.spend, rebateRM: v.reward })),
+    };
+  });
+  const base = buildContext(state, { amount: null, category: 'Other', channel: 'store', date: today }, today);
+  const ctx = {
+    today,
+    cards: base.cards.map((c) => ({ ...c, bank: (cards.find((x) => x.name === c.name) || {}).bank || '' })),
+    capFill: base.capFill,
+    monthly,
+    overview: overviewFor(state, today),
+    totalPurchasesRecorded: live.length,
+    purchases: [],
+  };
+  for (const t of live.slice(0, MAX_PURCHASES)) {
+    const l = byTxn.get(t.id) || { reward: 0, estimated: false };
+    ctx.purchases.push({ date: t.date, shop: t.merchant || '', amountRM: round2(Number(t.amount) || 0), card: name.get(t.cardId) || 'Unknown card', category: t.category || 'Other', channel: t.channel || 'store', rebateRM: round2(l.reward), estimate: !!l.estimated });
+  }
+  while (ctx.purchases.length > 20 && JSON.stringify(ctx).length > MAX_CHARS) ctx.purchases.length = Math.floor(ctx.purchases.length * 0.8);
+  ctx.purchasesShown = ctx.purchases.length;
+  return scrubDeep(ctx);
+}
+
+// For a web search only public facts leave the phone: card names and banks. No purchases, amounts, dates of spend or notes.
+export function buildResearchContext(state, today) {
+  const cards = (state.cards || []).filter((c) => !c.deleted && c.status !== 'archived').map((c) => ({ name: c.name, bank: c.bank || '' }));
+  return scrubDeep({ today, cards });
 }

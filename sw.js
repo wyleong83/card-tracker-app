@@ -1,6 +1,6 @@
 // Versioned precache. FILES and VERSION are rewritten by tools/stamp.mjs; do not edit by hand.
 /* stamp:begin */
-const VERSION = 'v33f73b0ff6';
+const VERSION = 'va990518160';
 const FILES = [
   "./",
   "icons/180.png",
@@ -13,11 +13,14 @@ const FILES = [
   "js/engine.js",
   "js/localask.js",
   "js/ocr.js",
+  "js/overview.js",
   "js/parse.js",
+  "js/safe.js",
   "js/sync.js",
   "js/toast.js",
   "js/txnform.js",
   "js/ui.js",
+  "js/version.js",
   "js/views/ask.js",
   "js/views/cards.js",
   "js/views/log.js",

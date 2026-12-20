@@ -1,5 +1,5 @@
 import { h, clear, fmtDate } from '../dom.js';
-import { answerLocal, answerFor, buildContext } from '../localask.js';
+import { answerLocal, answerFor, buildContext, buildRecordsContext, buildResearchContext } from '../localask.js';
 import { fmtRM } from '../engine.js';
 import { button, pill, input } from '../ui.js';
 
@@ -8,7 +8,7 @@ export const volatile = true;
 const msgs = [];
 let busy = false;
 
-const SUGGEST = ['RM300 shoes on Shopee tomorrow', 'isi minyak RM80 Sabtu', 'groceries 250'];
+const SUGGEST = ['RM300 shoes on Shopee tomorrow', 'isi minyak RM80 Sabtu', 'When are my statements and bills due?', 'Where should I spend this month?', 'What are the perks and annual fees of my cards?', 'Research the best cashback card in Malaysia'];
 
 function verdictBubble(v, label) {
   const best = v.best;
@@ -37,7 +37,7 @@ export function render(ctx) {
     for (const m of msgs) {
       if (m.role === 'user') log.append(h('div', { class: 'bubble user', text: m.text }));
       else if (m.kind === 'verdict') log.append(verdictBubble(m.verdict, m.label));
-      else log.append(h('div', { class: 'bubble bot' + (m.error ? ' err' : '') }, m.label ? h('div', { class: 'bubble-label' }, pill(m.label, m.error ? 'err' : 'ok')) : null, h('p', { text: m.text })));
+      else log.append(h('div', { class: 'bubble bot' + (m.error ? ' err' : '') }, m.label ? h('div', { class: 'bubble-label' }, pill(m.label, m.error ? 'err' : 'ok')) : null, h('p', { text: m.text }), (m.sources && m.sources.length) ? h('ul', { class: 'sources small', 'aria-label': 'Sources' }, m.sources.map((x) => h('li', {}, h('a', { href: x.uri, target: '_blank', rel: 'noopener noreferrer', text: x.title })))) : null));
     }
     if (busy) log.append(h('div', { class: 'bubble bot' }, h('p', { class: 'muted', id: 'thinking' }, 'Thinking')));
     log.scrollTop = log.scrollHeight;
@@ -63,6 +63,17 @@ export function render(ctx) {
         let parsed;
         try {
           const p = await ctx.sync.ask('parse', text, { today });
+          if (p.scope === 'records') {
+            const a = await ctx.sync.ask('records', text, buildRecordsContext(ctx.state, today));
+            msgs.push({ role: 'bot', kind: 'text', label: 'Gemini', text: a.text });
+            busy = false; paint(); return;
+          }
+          if (p.scope === 'research') {
+            // Only card names and banks leave the phone for a web search. No purchases, no amounts.
+            const a = await ctx.sync.ask('research', text, buildResearchContext(ctx.state, today));
+            msgs.push({ role: 'bot', kind: 'text', label: 'Gemini web search', text: a.text, sources: a.sources || [] });
+            busy = false; paint(); return;
+          }
           if (p.scope === 'other') { msgs.push({ role: 'bot', kind: 'text', label: 'Gemini', text: p.refusal }); busy = false; paint(); return; }
           parsed = { amount: p.amount, category: p.category, channel: p.channel, date: p.date };
         } catch (e) {

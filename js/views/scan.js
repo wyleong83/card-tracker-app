@@ -7,22 +7,31 @@ import { button, field, select, empty, sheet } from '../ui.js';
 
 export const title = 'Scan';
 export const volatile = true;
-const sc = { phase: 'idle', text: '', parsed: null, form: null, error: '', result: null, dup: false, saving: false, photo: '' };
+const sc = { phase: 'idle', text: '', parsed: null, form: null, error: '', result: null, dup: false, saving: false, photo: '', file: null };
 
 // The photo is only shown while checking the fields. It is held as a temporary address in memory and let go as
 // soon as the scan ends; it is never stored or sent.
 function dropPhoto() { if (sc.photo) { URL.revokeObjectURL(sc.photo); sc.photo = ''; } }
-export function resetScan() { dropPhoto(); Object.assign(sc, { phase: 'idle', text: '', parsed: null, form: null, error: '', result: null, dup: false, saving: false, photo: '' }); }
+export function resetScan() { dropPhoto(); Object.assign(sc, { phase: 'idle', text: '', parsed: null, form: null, error: '', result: null, dup: false, saving: false, photo: '', file: null }); }
 
 function blankParsed(ctx) {
   const act = ctx.live.cards.filter((c) => c.status === 'active');
   return { merchant: '', amount: null, date: ctx.today(), last4: '', cardId: act.length === 1 ? act[0].id : '', category: 'Other', channel: 'store', confidence: {} };
 }
 
-async function handleFile(ctx, file, rerender) {
+// Step 1: a photo was taken or picked. Show it and ask how to read it. Nothing is read until you choose.
+function handleFile(ctx, file, rerender) {
   dropPhoto();
-  sc.phase = 'reading'; sc.error = '';
+  sc.file = file; sc.error = ''; sc.phase = 'choose';
   try { sc.photo = URL.createObjectURL(file); } catch (e) { sc.photo = ''; }
+  rerender();
+}
+
+// Step 2a: read it here with the built-in reader.
+async function runOcr(ctx, rerender) {
+  const file = sc.file;
+  if (!file) { resetScan(); rerender(); return; }
+  sc.phase = 'reading'; sc.error = '';
   rerender();
   const bar = () => document.getElementById('ocr-bar');
   const label = () => document.getElementById('ocr-label');
@@ -35,6 +44,7 @@ async function handleFile(ctx, file, rerender) {
     sc.text = texts.map((t, i) => (texts.length > 1 ? `--- read ${i + 1} ---\n` : '') + t).join('\n');
     sc.parsed = mergeReceipts(texts, { cards: ctx.live.cards, txns: ctx.live.txns, today: ctx.today(), quality: (texts.timings || []).map((x) => x.quality) });
     sc.form = null;
+    sc.file = null;
     sc.phase = 'confirm';
   } catch (e) {
     dropPhoto();
@@ -49,11 +59,48 @@ function idle(ctx, rerender) {
   const pick = h('input', { type: 'file', accept: 'image/*', class: 'visually-hidden', id: 'file-pick', tabindex: '-1', 'aria-hidden': 'true' });
   for (const i of [take, pick]) i.addEventListener('change', () => { const f = i.files && i.files[0]; if (f) handleFile(ctx, f, rerender); i.value = ''; });
   return h('div', { class: 'stack' },
-    h('p', { class: 'lead' }, 'Photograph a receipt or pick a screenshot. It is read on this phone. The image is not saved or sent anywhere.'),
+    h('p', { class: 'lead' }, 'Photograph a receipt or pick a screenshot. You choose how it is read, and the image is never saved or sent anywhere.'),
     h('button', { type: 'button', class: 'big-btn primary', id: 'btn-camera', onclick: () => take.click() }, icon('camera', 30), h('span', {}, 'Take photo')),
     h('button', { type: 'button', class: 'big-btn', id: 'btn-choose', onclick: () => pick.click() }, icon('image', 30), h('span', {}, 'Choose image')),
     take, pick,
     button('Enter by hand', { kind: 'ghost', id: 'btn-hand', onclick: () => { sc.parsed = blankParsed(ctx); sc.text = ''; sc.phase = 'confirm'; sc.form = null; rerender(); } }));
+}
+
+function photoButton() {
+  return sc.photo ? h('button', { type: 'button', class: 'photo-btn', id: 'sc-photo', 'aria-label': 'Receipt photo. Tap to enlarge.',
+    onclick: () => sheet('Receipt photo', () => h('div', { class: 'photo-zoom' }, h('img', { src: sc.photo, alt: 'The receipt you took' }))) },
+    h('img', { src: sc.photo, alt: '' }), h('span', { class: 'photo-hint' }, 'Tap to enlarge')) : null;
+}
+
+function choose(ctx, rerender) {
+  return h('div', { class: 'stack', id: 'choose-panel' },
+    h('p', { class: 'lead' }, 'Got the photo. Read the text now?'),
+    photoButton(),
+    h('button', { type: 'button', class: 'big-btn primary', id: 'btn-scan-now', onclick: () => runOcr(ctx, rerender) }, icon('camera', 30), h('span', {}, 'Scan text now')),
+    h('button', { type: 'button', class: 'big-btn', id: 'btn-iphone-ocr', onclick: () => { sc.phase = 'paste'; rerender(); } }, icon('image', 30), h('span', {}, 'Use iPhone text reader (more accurate)')),
+    button('Cancel', { kind: 'ghost', id: 'btn-choose-cancel', onclick: () => { resetScan(); rerender(); } }));
+}
+
+// Step 2b: the iPhone's own reader puts the text in a box; the app then fills in the fields from it.
+function paste(ctx, rerender) {
+  const box = h('textarea', { class: 'inp', id: 'paste-text', rows: 7, 'aria-label': 'Receipt text', placeholder: 'Receipt text appears here', autocapitalize: 'off', spellcheck: 'false' });
+  const err = h('p', { class: 'error', role: 'alert', id: 'paste-err', hidden: true });
+  return h('div', { class: 'stack', id: 'paste-panel' },
+    h('p', { class: 'lead' }, 'Let the iPhone read it'),
+    photoButton(),
+    h('ol', { class: 'small' },
+      h('li', {}, 'Tap the box below, then tap Scan Text in the menu (or the camera icon above the keyboard). Point the camera at the slip and tap Insert.'),
+      h('li', {}, 'Or touch and hold the text in the photo above, choose Select All, then Copy, and paste it here.')),
+    box, err,
+    button('Read this text', { kind: 'primary', id: 'btn-read-text', onclick: () => {
+      const text = box.value.trim();
+      if (text.length < 8) { err.textContent = 'Put the receipt text in the box first.'; err.hidden = false; return; }
+      sc.text = text;
+      sc.parsed = mergeReceipts([text], { cards: ctx.live.cards, txns: ctx.live.txns, today: ctx.today() });
+      sc.form = null; sc.file = null; sc.phase = 'confirm'; rerender();
+    } }),
+    button('Scan with the built-in reader instead', { kind: 'ghost', id: 'btn-back-choose', onclick: () => { sc.phase = 'choose'; rerender(); } }),
+    button('Cancel', { kind: 'ghost', id: 'btn-paste-cancel', onclick: () => { resetScan(); rerender(); } }));
 }
 
 function reading() {
@@ -79,6 +126,17 @@ function confirm(ctx, rerender) {
     out.append(h('button', { type: 'button', class: 'photo-btn', id: 'sc-photo', 'aria-label': 'Receipt photo. Tap to enlarge.',
       onclick: () => sheet('Receipt photo', () => h('div', { class: 'photo-zoom' }, h('img', { src: sc.photo, alt: 'The receipt you took' }))) },
       h('img', { src: sc.photo, alt: '' }), h('span', { class: 'photo-hint' }, 'Tap to enlarge')));
+  }
+  if (p.shopMatched) {
+    out.append(h('p', { class: 'small', id: 'shop-matched' }, p.rawMerchant ? `Shop matched to your saved "${p.merchant}". The receipt read as "${p.rawMerchant}".` : `Shop matches your saved "${p.merchant}".`));
+  } else if ((p.shopOptions || []).length) {
+    out.append(h('div', { class: 'cand', id: 'shop-cands' },
+      h('p', { class: 'small' }, 'Is it one of your saved shops?'),
+      h('div', { class: 'chips wrap', role: 'group', 'aria-label': 'Saved shops that look similar' },
+        ...p.shopOptions.map((n, i) => h('button', { type: 'button', class: 'chip', id: `shop-cand-${i}`, onclick: () => {
+          form.elements.merchant.value = n;
+          form.el.dispatchEvent(new Event('input', { bubbles: true }));
+        } }, n)))));
   }
   const cands = (p.candidates && p.candidates.amount) || [];
   if (conf.amount === 'low' && cands.length) {
@@ -183,6 +241,8 @@ export function render(ctx) {
       return;
     }
     if (sc.phase === 'idle') el.append(idle(ctx, rerender));
+    else if (sc.phase === 'choose') el.append(choose(ctx, rerender));
+    else if (sc.phase === 'paste') el.append(paste(ctx, rerender));
     else if (sc.phase === 'reading') el.append(reading());
     else if (sc.phase === 'confirm') el.append(confirm(ctx, rerender));
     else if (sc.phase === 'saved') el.append(saved(ctx, rerender));

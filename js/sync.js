@@ -1,4 +1,6 @@
 // Talks to the user's Apps Script web app. One POST shape, text/plain so no preflight.
+import { scrub, scrubDeep } from './safe.js';
+
 export class SyncError extends Error {
   constructor(kind, message) { super(message); this.kind = kind; }
 }
@@ -86,6 +88,6 @@ export function createSync({ db, getConfig, fetchImpl, enrich = () => ({}), time
       await db.setMeta('lastSyncedAt', now());
       return Object.values(reply.rows).reduce((n, a) => n + a.length, 0);
     },
-    ask: (step, question, context) => post('ask', { step, question, context }),
+    ask: (step, question, context) => post('ask', { step, question: scrub(question), context: scrubDeep(context) }),
   };
 }

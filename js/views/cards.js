@@ -1,5 +1,8 @@
 import { h, clear, icon, fmtDate } from '../dom.js';
 import { CATEGORIES, periodOf, poolKey, fmtRM } from '../engine.js';
+import { cardOverview } from '../overview.js';
+import { ledger } from '../engine.js';
+import { scrub } from '../safe.js';
 import { field, input, select, sheet, confirmSheet, button, pill, empty, parseMoney, fmtInput } from '../ui.js';
 
 export const title = 'Cards';
@@ -36,6 +39,13 @@ export function cardFormSheet(ctx, existing, onSaved) {
     const bank = input({ id: 'cf-bank', value: existing ? existing.bank : '', autocapitalize: 'words' });
     const l4 = input({ id: 'cf-last4', value: existing ? (existing.last4 || []).join(', ') : '', inputmode: 'numeric', placeholder: 'e.g. 1234, 5678' });
     const day = input({ id: 'cf-day', value: existing ? existing.statementDay : '', inputmode: 'numeric', placeholder: '1 to 31' });
+    const due = input({ id: 'cf-due', value: existing && existing.dueDay != null ? existing.dueDay : '', inputmode: 'numeric', placeholder: '1 to 31' });
+    const fee = input({ id: 'cf-fee', value: existing && existing.annualFee != null ? existing.annualFee : '', inputmode: 'decimal', placeholder: 'RM per year, blank if none' });
+    const feeM = select([['', 'Not set'], ...['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'].map((n, i) => [String(i + 1), n])], existing && existing.feeMonth ? String(existing.feeMonth) : '', { id: 'cf-fee-month' });
+    const feeD = input({ id: 'cf-fee-day', value: existing && existing.feeDay != null ? existing.feeDay : '', inputmode: 'numeric', placeholder: 'Day, blank = statement day' });
+    const waiver = input({ id: 'cf-waiver', value: existing ? existing.feeWaiver || '' : '', placeholder: 'e.g. waived with 12 swipes a year' });
+    const perks = h('textarea', { class: 'inp', id: 'cf-perks', rows: 4, placeholder: 'Lounge access, insurance, birthday bonus, anything worth knowing', autocapitalize: 'sentences' });
+    perks.value = existing ? existing.perks || '' : '';
     const color = select(COLORS, existing ? existing.color : COLORS[ctx.live.cards.length % COLORS.length][0], { id: 'cf-color' });
     const note = input({ id: 'cf-note', value: existing ? existing.note : '', autocapitalize: 'sentences' });
     const err = h('p', { class: 'error', role: 'alert', id: 'cf-err', hidden: true });
@@ -43,6 +53,9 @@ export function cardFormSheet(ctx, existing, onSaved) {
       field('Card name', name), field('Bank', bank),
       field('Last 4 digits', l4, { hint: 'Only the last four digits, never the full number. Add more than one if you have a replacement card. The scanner uses these to pick the card.' }),
       field('Statement day of month', day, { hint: 'Used for caps that reset each statement. Check it on your statement.' }),
+      field('Payment due day of month', due, { hint: 'The day the bill must be paid by. Optional.' }),
+      field('Annual fee (RM)', fee), field('Fee charged in', feeM), field('Fee day of month', feeD), field('Fee waiver', waiver),
+      field('Perks', perks, { hint: 'Never type your card number, expiry date or security code here.' }),
       field('Colour', color), field('Note', note), err,
       h('div', { class: 'row-end' }, button('Cancel', { kind: 'ghost', onclick: () => close() }),
         button('Save card', { kind: 'primary', id: 'cf-save', onclick: async () => {
@@ -52,9 +65,17 @@ export function cardFormSheet(ctx, existing, onSaved) {
           if (!name.value.trim()) msg = 'Give the card a name.';
           else if (!last4) msg = 'Last 4 digits must be exactly four digits each, separated by commas.';
           else if (!(sd >= 1 && sd <= 31)) msg = 'Statement day must be between 1 and 31.';
+          const dueN = due.value.trim() === '' ? null : Math.round(Number(due.value));
+          const feeN = fee.value.trim() === '' ? null : Number(fee.value.replace(/,/g, ''));
+          const feeDN = feeD.value.trim() === '' ? null : Math.round(Number(feeD.value));
+          if (!msg && dueN != null && !(dueN >= 1 && dueN <= 31)) msg = 'Payment due day must be between 1 and 31.';
+          if (!msg && feeN != null && !(feeN >= 0)) msg = 'Annual fee must be a number, or leave it blank.';
+          if (!msg && feeDN != null && !(feeDN >= 1 && feeDN <= 31)) msg = 'Fee day must be between 1 and 31.';
+          if (!msg && feeN > 0 && !feeM.value) msg = 'Choose the month the annual fee is charged.';
           err.textContent = msg; err.hidden = !msg;
           if (msg) return;
-          const row = { ...(existing || { status: 'active' }), name: name.value.trim(), bank: bank.value.trim(), last4, statementDay: sd, color: color.value, note: note.value.trim() };
+          const row = { ...(existing || { status: 'active' }), name: name.value.trim(), bank: bank.value.trim(), last4, statementDay: sd, color: color.value, note: note.value.trim(),
+            dueDay: dueN, annualFee: feeN, feeMonth: feeM.value ? Number(feeM.value) : null, feeDay: feeDN, feeWaiver: scrub(waiver.value).trim(), perks: scrub(perks.value).trim() };
           close();
           const saved = await ctx.save('cards', row);
           ctx.toast(existing ? 'Card saved.' : 'Card added. Now add its rules.');
@@ -194,6 +215,19 @@ function detail(ctx, card) {
     card.status === 'paused' ? button('Resume', { kind: 'primary', id: 'card-resume', onclick: async () => { await ctx.save('cards', { ...card, status: 'active' }); ctx.toast('Card is active.'); } }) : null,
     card.status === 'archived' ? button('Restore', { kind: 'primary', id: 'card-restore', onclick: async () => { await ctx.save('cards', { ...card, status: 'active' }); ctx.toast('Card restored.'); } }) : null,
     card.status !== 'archived' ? button('Remove', { kind: 'danger-ghost', id: 'card-remove', onclick: () => removeCard(ctx, card) }) : null));
+
+  const ov = cardOverview({ cards: ctx.live.cards, txns: ctx.live.txns, rules: ctx.live.rules, adjusts: ctx.live.adjusts }, card, ctx.today(), ledger({ cards: ctx.live.cards, txns: ctx.live.txns, rules: ctx.live.rules, adjusts: ctx.live.adjusts }).byTxn);
+  const when = (d, n) => (d ? `${fmtDate(d)} (${n === 0 ? 'today' : n < 0 ? Math.abs(n) + ' days ago' : 'in ' + n + ' day' + (n === 1 ? '' : 's')})` : 'Not set');
+  el.append(h('section', { class: 'panel', id: 'cycle-panel', 'aria-labelledby': 'cycle-h' },
+    h('h2', { id: 'cycle-h' }, 'Statement and fees'),
+    h('dl', { class: 'facts' },
+      h('dt', {}, 'Next statement'), h('dd', { id: 'f-next-stmt' }, when(ov.nextStatementDate, ov.daysToNextStatement)),
+      h('dt', {}, 'Charged this cycle'), h('dd', { id: 'f-charged' }, fmtRM(ov.chargedThisCycleRM)),
+      h('dt', {}, 'Last statement spend'), h('dd', { id: 'f-last-spend' }, ov.lastStatementSpendRM == null ? 'Not set' : fmtRM(ov.lastStatementSpendRM)),
+      h('dt', {}, 'Payment due'), h('dd', { id: 'f-due' }, ov.dueDaySet ? when(ov.dueDateForLastStatement >= ctx.today() ? ov.dueDateForLastStatement : ov.nextDueDate, ov.dueDateForLastStatement >= ctx.today() ? ov.daysToDueForLastStatement : ov.daysToNextDue) : 'Not set. Add the due day in Edit card.'),
+      h('dt', {}, 'Annual fee'), h('dd', { id: 'f-fee' }, ov.annualFeeRM > 0 ? `${fmtRM(ov.annualFeeRM)} on ${when(ov.annualFeeDate, ov.daysToAnnualFee)}${ov.annualFeeWaiver ? '. ' + ov.annualFeeWaiver : ''}` : (ov.annualFeeRM === 0 ? 'No annual fee' : 'Not set'))),
+    ov.perks ? h('p', { class: 'small', id: 'f-perks' }, h('strong', { text: 'Perks: ' }), ov.perks) : null,
+    h('p', { class: 'muted small', text: 'Spend counts only purchases you have recorded.' })));
 
   const rules = ctx.live.rules.filter((r) => r.cardId === card.id);
   el.append(h('section', { class: 'panel', 'aria-labelledby': 'rules-h' },

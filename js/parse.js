@@ -318,6 +318,66 @@ export function decideCard(evs, cards) {
   return out;
 }
 
+// ---------- matching a shop you already saved ----------
+const compact = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+function editDistance(a, b) {
+  if (a === b) return 0;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+function similar(a, b) {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const [lo, hi] = a.length <= b.length ? [a, b] : [b, a];
+  if (lo.length >= 5 && hi.includes(lo)) return 0.95;
+  if (hi.length < 5) return 0;
+  return 1 - editDistance(a, b) / hi.length;
+}
+// Shops from your saved purchases, one entry per spelling-insensitive name; the most used spelling wins, then the newest.
+export function knownShops(txns) {
+  const groups = new Map();
+  for (const t of txns || []) {
+    if (t.deleted) continue;
+    const name = String(t.merchant || '').replace(/\s+/g, ' ').trim();
+    const key = compact(name);
+    if (key.length < 3) continue;
+    const g = groups.get(key) || { key, spellings: new Map(), n: 0 };
+    const sp = g.spellings.get(name) || { name, n: 0, last: '' };
+    sp.n++; if ((t.date || '') > sp.last) sp.last = t.date || '';
+    g.spellings.set(name, sp); g.n++;
+    groups.set(key, g);
+  }
+  return [...groups.values()].map((g) => {
+    const best = [...g.spellings.values()].sort((x, y) => y.n - x.n || (x.last < y.last ? 1 : -1))[0];
+    return { key: g.key, name: best.name, n: g.n };
+  });
+}
+// Compare what the receipt says with the shops you saved. 'high' means use the saved name; 'medium' means offer it.
+export function matchKnownShop(rawName, rawTexts, txns) {
+  const shops = knownShops(txns);
+  if (!shops.length) return null;
+  const top = (Array.isArray(rawTexts) ? rawTexts : [rawTexts]).flatMap((t) => String(t || '').split(/\r?\n/).slice(0, 14).map(compact).filter((l) => l.length >= 3));
+  const guess = compact(rawName);
+  const scored = shops.map((sh) => {
+    let score = similar(guess, sh.key);
+    for (const l of top) {
+      if (sh.key.length >= 5 && l.includes(sh.key)) score = Math.max(score, 0.97);
+      else score = Math.max(score, similar(l, sh.key) * 0.98);
+    }
+    return { sh, score };
+  }).filter((x) => x.score >= 0.68).sort((a, b) => b.score - a.score || b.sh.n - a.sh.n);
+  if (!scored.length) return null;
+  const first = scored[0];
+  const rival = scored.find((x) => x !== first && x.sh.key !== first.sh.key && x.score >= first.score - 0.03 && !x.sh.key.includes(first.sh.key) && !first.sh.key.includes(x.sh.key));
+  const level = first.score >= 0.86 && !rival ? 'high' : 'medium';
+  return { level, name: first.sh.name, score: first.score, options: scored.slice(0, 3).map((x) => x.sh.name) };
+}
+
 // ---------- merchant and category ----------
 const KEYWORDS = [
   ['Petrol', ['petronas', 'petron', 'shell', 'bhp', 'caltex', 'setel', 'petrol station', 'stesen minyak']],
@@ -528,9 +588,23 @@ export function mergeReceipts(texts, ctx = {}) {
   const channel = chans.every((c) => c === chans[0]) ? chans[0] : lead.channel;
   conf.channel = chans.every((c) => c === chans[0]) ? (lead.confidence.channel || 'low') : 'low';
 
+  let merchant = lead.merchant || '';
+  let finalCategory = category;
+  let rawMerchant = '';
+  let shopOptions = [];
+  const known = matchKnownShop(merchant, list, ctx.txns || []);
+  if (known && known.level === 'high') {
+    rawMerchant = merchant && merchant !== known.name ? merchant : '';
+    merchant = known.name; conf.merchant = 'high';
+    const hist = (ctx.txns || []).filter((t) => !t.deleted && compact(t.merchant) === compact(known.name) && t.category).sort((x, y) => (x.date < y.date ? 1 : -1))[0];
+    if (hist) { finalCategory = hist.category; conf.category = 'high'; }
+  } else if (known) {
+    shopOptions = known.options.filter((n) => n !== merchant);
+  }
   return {
-    merchant: lead.merchant || '', amount, date, last4, cardId: dec.cardId, category, channel, confidence: conf,
-    candidates: { amount: ranked.map((r) => r.value) }, passes: list.length, poorRead: poor,
+    merchant, amount, date, last4, cardId: dec.cardId, category: finalCategory, channel, confidence: conf,
+    candidates: { amount: ranked.map((r) => r.value) }, shopMatched: !!(known && known.level === 'high'), rawMerchant, shopOptions,
+    passes: list.length, poorRead: poor,
   };
 }
 
