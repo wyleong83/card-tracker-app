@@ -60,9 +60,9 @@ export function render(ctx) {
       if (!ctx.configured()) local('Connect your sheet in Settings to also ask Gemini.');
       else if (!navigator.onLine) local();
       else {
-        let parsed;
+        let parsed; let scope = '';
         try {
-          const p = await ctx.sync.ask('parse', text, { today });
+          const p = await ctx.sync.ask('parse', text, { today }); scope = p.scope;
           if (p.scope === 'records') {
             const a = await ctx.sync.ask('records', text, buildRecordsContext(ctx.state, today));
             msgs.push({ role: 'bot', kind: 'text', label: 'Gemini', text: a.text });
@@ -71,13 +71,14 @@ export function render(ctx) {
           if (p.scope === 'research') {
             // Only card names and banks leave the phone for a web search. No purchases, no amounts.
             const a = await ctx.sync.ask('research', text, buildResearchContext(ctx.state, today));
-            msgs.push({ role: 'bot', kind: 'text', label: 'Gemini web search', text: a.text, sources: a.sources || [] });
+            msgs.push({ role: 'bot', kind: 'text', label: a.general ? 'Gemini, not live' : 'Gemini web search', text: a.text, sources: a.sources || [] });
             busy = false; paint(); return;
           }
           if (p.scope === 'other') { msgs.push({ role: 'bot', kind: 'text', label: 'Gemini', text: p.refusal }); busy = false; paint(); return; }
           parsed = { amount: p.amount, category: p.category, channel: p.channel, date: p.date };
         } catch (e) {
-          local(`Gemini was not available: ${e.message}`);
+          if (scope === 'research' || scope === 'records') msgs.push({ role: 'bot', kind: 'text', error: true, label: 'Gemini unavailable', text: `${e.message} This question needs Gemini, so there is no offline answer.` });
+          else local(`Gemini was not available: ${e.message}`);
           busy = false; paint(); return;
         }
         const v = answerFor(ctx.state, parsed);
