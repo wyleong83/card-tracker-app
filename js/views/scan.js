@@ -2,47 +2,94 @@ import { h, clear, icon, fmtDate } from '../dom.js';
 import { recommend, capStatus, fmtRM, round2, addDays, usedFirstReason } from '../engine.js';
 import { mergeReceipts, maskDigits } from '../parse.js';
 import { readReceiptPasses } from '../ocr.js';
+import { parseDetailReceipts, itemsToText } from '../items.js';
 import { txnForm } from '../txnform.js';
 import { button, field, select, empty, sheet } from '../ui.js';
 
 export const title = 'Scan';
 export const volatile = true;
-const sc = { phase: 'idle', text: '', parsed: null, form: null, error: '', result: null, dup: false, saving: false, photo: '', file: null };
+const MAX_PHOTOS = 4;
+const sc = { phase: 'idle', text: '', parsed: null, form: null, error: '', result: null, dup: false, saving: false, photo: '', file: null, files: [], urls: [], detailText: '' };
 
 // The photo is only shown while checking the fields. It is held as a temporary address in memory and let go as
 // soon as the scan ends; it is never stored or sent.
-function dropPhoto() { if (sc.photo) { URL.revokeObjectURL(sc.photo); sc.photo = ''; } }
-export function resetScan() { dropPhoto(); Object.assign(sc, { phase: 'idle', text: '', parsed: null, form: null, error: '', result: null, dup: false, saving: false, photo: '', file: null }); }
+function dropPhoto() {
+  for (const u of sc.urls) { try { URL.revokeObjectURL(u); } catch (e) { /* ignore */ } }
+  sc.urls = []; sc.photo = '';
+}
+export function resetScan() { dropPhoto(); Object.assign(sc, { phase: 'idle', text: '', parsed: null, form: null, error: '', result: null, dup: false, saving: false, photo: '', file: null, files: [], urls: [], detailText: '' }); }
 
 function blankParsed(ctx) {
   const act = ctx.live.cards.filter((c) => c.status === 'active');
   return { merchant: '', amount: null, date: ctx.today(), last4: '', cardId: act.length === 1 ? act[0].id : '', category: 'Other', channel: 'store', confidence: {} };
 }
 
-// Step 1: a photo was taken or picked. Show it and ask how to read it. Nothing is read until you choose.
-function handleFile(ctx, file, rerender) {
-  dropPhoto();
-  sc.file = file; sc.error = ''; sc.phase = 'choose';
-  try { sc.photo = URL.createObjectURL(file); } catch (e) { sc.photo = ''; }
+// Step 1: one or more photos were taken or picked. The first is the main receipt (card, total, date, shop).
+// Any others are the detailed receipt, read only for what was bought. Nothing is read until you choose.
+function addFiles(ctx, list, rerender) {
+  const add = Array.from(list || []).filter(Boolean);
+  if (!add.length) return;
+  if (!sc.files.length) { dropPhoto(); sc.files = []; }
+  for (const f of add) {
+    if (sc.files.length >= MAX_PHOTOS) break;
+    sc.files.push(f);
+    let u = '';
+    try { u = URL.createObjectURL(f); } catch (e) { u = ''; }
+    sc.urls.push(u);
+  }
+  sc.file = sc.files[0] || null; sc.photo = sc.urls[0] || '';
+  sc.error = ''; sc.phase = 'choose';
   rerender();
+}
+const handleFile = (ctx, file, rerender) => addFiles(ctx, [file], rerender);
+
+function moveToFront(i) {
+  if (i <= 0 || i >= sc.files.length) return;
+  const [f] = sc.files.splice(i, 1); const [u] = sc.urls.splice(i, 1);
+  sc.files.unshift(f); sc.urls.unshift(u);
+  sc.file = sc.files[0]; sc.photo = sc.urls[0];
+}
+function removePhoto(i) {
+  if (i < 0 || i >= sc.files.length) return;
+  try { if (sc.urls[i]) URL.revokeObjectURL(sc.urls[i]); } catch (e) { /* ignore */ }
+  sc.files.splice(i, 1); sc.urls.splice(i, 1);
+  sc.file = sc.files[0] || null; sc.photo = sc.urls[0] || '';
 }
 
 // Step 2a: read it here with the built-in reader.
 async function runOcr(ctx, rerender) {
-  const file = sc.file;
-  if (!file) { resetScan(); rerender(); return; }
+  const files = sc.files.slice();
+  if (!files.length) { resetScan(); rerender(); return; }
   sc.phase = 'reading'; sc.error = '';
   rerender();
   const bar = () => document.getElementById('ocr-bar');
   const label = () => document.getElementById('ocr-label');
+  const tag = (i) => (files.length > 1 ? `Photo ${i + 1} of ${files.length}: ` : '');
   try {
-    const texts = await readReceiptPasses(file, (m) => {
+    // Main receipt: all the usual passes.
+    const texts = await readReceiptPasses(files[0], (m) => {
       const b = bar(), l = label();
-      if (b && typeof m.progress === 'number') b.style.setProperty('--w', Math.max(5, Math.round(m.progress * 100)) + '%');
-      if (l && m.status) l.textContent = m.status.charAt(0).toUpperCase() + m.status.slice(1);
+      if (b && typeof m.progress === 'number') b.style.setProperty('--w', Math.max(5, Math.round(m.progress * 100 / files.length)) + '%');
+      if (l && m.status) l.textContent = tag(0) + m.status.charAt(0).toUpperCase() + m.status.slice(1);
     }, { ctx: { cards: ctx.live.cards, today: ctx.today() } });
     sc.text = texts.map((t, i) => (texts.length > 1 ? `--- read ${i + 1} ---\n` : '') + t).join('\n');
     sc.parsed = mergeReceipts(texts, { cards: ctx.live.cards, txns: ctx.live.txns, today: ctx.today(), quality: (texts.timings || []).map((x) => x.quality) });
+    // Detail photos: one good read each, only to guess what was bought.
+    const detail = [];
+    for (let i = 1; i < files.length; i++) {
+      try {
+        const t = await readReceiptPasses(files[i], (m) => {
+          const b = bar(), l = label();
+          if (b && typeof m.progress === 'number') b.style.setProperty('--w', Math.max(5, Math.round(((i + m.progress) / files.length) * 100)) + '%');
+          if (l && m.status) l.textContent = tag(i) + m.status.charAt(0).toUpperCase() + m.status.slice(1);
+        }, { needMore: () => false });
+        const q = (t.timings || []).map((x) => x.quality);
+        let best = 0; q.forEach((v, k) => { if (v > (q[best] || 0)) best = k; });
+        detail.push(t[best] || t[0] || '');
+      } catch (e) { /* one unreadable detail photo should not lose the rest */ }
+    }
+    applyDetail(sc.parsed, detail);
+    sc.detailText = detail.join('\n--- next photo ---\n');
     sc.form = null;
     sc.file = null;
     sc.phase = 'confirm';
@@ -54,14 +101,29 @@ async function runOcr(ctx, rerender) {
   rerender();
 }
 
+// Best guess from the detailed receipt. If the main receipt gave no total, the detail's total is offered (marked low).
+function applyDetail(parsed, detailTexts) {
+  if (!parsed || !detailTexts.length) return;
+  const { items, total } = parseDetailReceipts(detailTexts);
+  parsed.items = itemsToText(items);
+  if (total != null && (parsed.amount == null || parsed.amount === '')) {
+    parsed.amount = total;
+    parsed.confidence = { ...(parsed.confidence || {}), amount: 'low' };
+  } else if (total != null && Math.abs(Number(parsed.amount) - total) > 0.005) {
+    const c = (parsed.candidates = parsed.candidates || {});
+    c.amount = Array.from(new Set([...(c.amount || []), Number(parsed.amount), total]));
+    parsed.confidence = { ...(parsed.confidence || {}), amount: 'low' };
+  }
+}
+
 function idle(ctx, rerender) {
   const take = h('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'visually-hidden', id: 'file-camera', tabindex: '-1', 'aria-hidden': 'true' });
-  const pick = h('input', { type: 'file', accept: 'image/*', class: 'visually-hidden', id: 'file-pick', tabindex: '-1', 'aria-hidden': 'true' });
-  for (const i of [take, pick]) i.addEventListener('change', () => { const f = i.files && i.files[0]; if (f) handleFile(ctx, f, rerender); i.value = ''; });
+  const pick = h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'visually-hidden', id: 'file-pick', tabindex: '-1', 'aria-hidden': 'true' });
+  for (const i of [take, pick]) i.addEventListener('change', () => { const fs = Array.from(i.files || []); if (fs.length) addFiles(ctx, fs, rerender); i.value = ''; });
   return h('div', { class: 'stack' },
-    h('p', { class: 'lead' }, 'Photograph a receipt or pick a screenshot. You choose how it is read, and the image is never saved or sent anywhere.'),
+    h('p', { class: 'lead' }, 'Photograph a receipt or pick a screenshot. You can add the detailed receipt as a second photo. You choose how it is read, and the images are never saved or sent anywhere.'),
     h('button', { type: 'button', class: 'big-btn primary', id: 'btn-camera', onclick: () => take.click() }, icon('camera', 30), h('span', {}, 'Take photo')),
-    h('button', { type: 'button', class: 'big-btn', id: 'btn-choose', onclick: () => pick.click() }, icon('image', 30), h('span', {}, 'Choose image')),
+    h('button', { type: 'button', class: 'big-btn', id: 'btn-choose', onclick: () => pick.click() }, icon('image', 30), h('span', {}, 'Choose image or images')),
     take, pick,
     button('Enter by hand', { kind: 'ghost', id: 'btn-hand', onclick: () => { sc.parsed = blankParsed(ctx); sc.text = ''; sc.phase = 'confirm'; sc.form = null; rerender(); } }));
 }
@@ -72,11 +134,30 @@ function photoButton() {
     h('img', { src: sc.photo, alt: '' }), h('span', { class: 'photo-hint' }, 'Tap to enlarge')) : null;
 }
 
+function photoStrip(rerender, editable) {
+  if (sc.files.length < 1) return null;
+  return h('div', { class: 'photo-strip', id: 'photo-strip' }, ...sc.files.map((f, i) => h('div', { class: 'photo-card' },
+    sc.urls[i] ? h('img', { src: sc.urls[i], alt: i === 0 ? 'Main receipt' : `Detail photo ${i}` }) : null,
+    h('span', { class: 'small' }, i === 0 ? 'Main receipt' : `Detail ${i}`),
+    editable ? h('div', { class: 'row-end' },
+      i > 0 ? h('button', { type: 'button', class: 'chip', id: `photo-main-${i}`, onclick: () => { moveToFront(i); rerender(); } }, 'Make main') : null,
+      h('button', { type: 'button', class: 'chip', id: `photo-remove-${i}`, 'aria-label': `Remove photo ${i + 1}`, onclick: () => { removePhoto(i); if (!sc.files.length) resetScan(); rerender(); } }, 'Remove')) : null)));
+}
+
 function choose(ctx, rerender) {
+  const addCam = h('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'visually-hidden', id: 'file-add-camera', tabindex: '-1', 'aria-hidden': 'true' });
+  const addPick = h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'visually-hidden', id: 'file-add-pick', tabindex: '-1', 'aria-hidden': 'true' });
+  for (const i of [addCam, addPick]) i.addEventListener('change', () => { const fs = Array.from(i.files || []); if (fs.length) addFiles(ctx, fs, rerender); i.value = ''; });
+  const more = sc.files.length < MAX_PHOTOS;
   return h('div', { class: 'stack', id: 'choose-panel' },
-    h('p', { class: 'lead' }, 'Got the photo. Read the text now?'),
-    photoButton(),
-    h('button', { type: 'button', class: 'big-btn primary', id: 'btn-scan-now', onclick: () => runOcr(ctx, rerender) }, icon('camera', 30), h('span', {}, 'Scan text now')),
+    h('p', { class: 'lead' }, sc.files.length > 1 ? `Got ${sc.files.length} photos. Read the text now?` : 'Got the photo. Read the text now?'),
+    sc.files.length > 1 ? photoStrip(rerender, true) : photoButton(),
+    sc.files.length > 1 ? h('p', { class: 'muted small' }, 'The main receipt gives the shop, card, date and total. The other photos are read for what was bought.') : null,
+    h('button', { type: 'button', class: 'big-btn primary', id: 'btn-scan-now', onclick: () => runOcr(ctx, rerender) }, icon('camera', 30), h('span', {}, sc.files.length > 1 ? 'Scan all photos now' : 'Scan text now')),
+    more ? h('div', { class: 'row-wrap', id: 'add-more' },
+      button('Add detail photo', { id: 'btn-add-camera', onclick: () => addCam.click() }),
+      button('Add from photos', { id: 'btn-add-pick', onclick: () => addPick.click() })) : null,
+    addCam, addPick,
     h('button', { type: 'button', class: 'big-btn', id: 'btn-iphone-ocr', onclick: () => { sc.phase = 'paste'; rerender(); } }, icon('image', 30), h('span', {}, 'Use iPhone text reader (more accurate)')),
     button('Cancel', { kind: 'ghost', id: 'btn-choose-cancel', onclick: () => { resetScan(); rerender(); } }));
 }
@@ -84,6 +165,7 @@ function choose(ctx, rerender) {
 // Step 2b: the iPhone's own reader puts the text in a box; the app then fills in the fields from it.
 function paste(ctx, rerender) {
   const box = h('textarea', { class: 'inp', id: 'paste-text', rows: 7, 'aria-label': 'Receipt text', placeholder: 'Receipt text appears here', autocapitalize: 'off', spellcheck: 'false' });
+  const detailBox = h('textarea', { class: 'inp', id: 'paste-detail', rows: 4, 'aria-label': 'Detailed receipt text (optional)', placeholder: 'Detailed receipt text (optional)', autocapitalize: 'off', spellcheck: 'false' });
   const err = h('p', { class: 'error', role: 'alert', id: 'paste-err', hidden: true });
   return h('div', { class: 'stack', id: 'paste-panel' },
     h('p', { class: 'lead' }, 'Let the iPhone read it'),
@@ -91,12 +173,15 @@ function paste(ctx, rerender) {
     h('ol', { class: 'small' },
       h('li', {}, 'Tap the box below, then tap Scan Text in the menu (or the camera icon above the keyboard). Point the camera at the slip and tap Insert.'),
       h('li', {}, 'Or touch and hold the text in the photo above, choose Select All, then Copy, and paste it here.')),
-    box, err,
+    box,
+    h('p', { class: 'small' }, 'Optional: paste the detailed receipt text here to fill in what was bought.'),
+    detailBox, err,
     button('Read this text', { kind: 'primary', id: 'btn-read-text', onclick: () => {
       const text = box.value.trim();
       if (text.length < 8) { err.textContent = 'Put the receipt text in the box first.'; err.hidden = false; return; }
       sc.text = text;
       sc.parsed = mergeReceipts([text], { cards: ctx.live.cards, txns: ctx.live.txns, today: ctx.today() });
+      if (detailBox.value.trim().length >= 8) applyDetail(sc.parsed, [detailBox.value]);
       sc.form = null; sc.file = null; sc.phase = 'confirm'; rerender();
     } }),
     button('Scan with the built-in reader instead', { kind: 'ghost', id: 'btn-back-choose', onclick: () => { sc.phase = 'choose'; rerender(); } }),
@@ -114,7 +199,7 @@ function confirm(ctx, rerender) {
   const p = sc.parsed;
   const conf = p.confidence || {};
   const low = (k) => conf[k] === 'low' || conf[k] === 'none';
-  const initial = sc.form || { merchant: p.merchant, amount: p.amount, date: p.date, cardId: p.cardId, category: p.category, channel: p.channel, note: '' };
+  const initial = sc.form || { merchant: p.merchant, amount: p.amount, date: p.date, cardId: p.cardId, category: p.category, channel: p.channel, note: '', items: p.items || '' };
   const form = txnForm(ctx, initial, { check: { merchant: low('merchant'), amount: low('amount'), date: low('date'), cardId: conf.cardId === 'low' || (low('cardId') && !initial.cardId), category: low('category'), channel: false }, idPrefix: 'sc' });
   form.el.addEventListener('input', () => { sc.form = form.values(); sc.dup = false; });
   form.el.addEventListener('change', () => { sc.form = form.values(); });

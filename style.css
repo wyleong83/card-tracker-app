@@ -226,3 +226,7 @@ textarea.inp { width: 100%; min-height: 9rem; font: inherit; line-height: 1.4; r
 dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: .35rem .9rem; margin: .5rem 0; }
 dl.facts dt { color: var(--muted, #666); }
 dl.facts dd { margin: 0; }
+.photo-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+.photo-card { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.photo-card img { display: block; width: 100%; height: 110px; object-fit: contain; background: #000; border-radius: 8px; }
+.photo-card .row-end { flex-wrap: wrap; gap: 6px; justify-content: flex-start; }

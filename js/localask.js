@@ -91,7 +91,7 @@ export function buildRecordsContext(state, today) {
   };
   for (const t of live.slice(0, MAX_PURCHASES)) {
     const l = byTxn.get(t.id) || { reward: 0, estimated: false };
-    ctx.purchases.push({ date: t.date, shop: t.merchant || '', amountRM: round2(Number(t.amount) || 0), card: name.get(t.cardId) || 'Unknown card', category: t.category || 'Other', channel: t.channel || 'store', rebateRM: round2(l.reward), estimate: !!l.estimated });
+    ctx.purchases.push({ date: t.date, shop: t.merchant || '', amountRM: round2(Number(t.amount) || 0), card: name.get(t.cardId) || 'Unknown card', category: t.category || 'Other', channel: t.channel || 'store', rebateRM: round2(l.reward), estimate: !!l.estimated, ...(t.items ? { items: String(t.items).split(/\r?\n/).filter(Boolean).slice(0, 12).join('; ').slice(0, 240) } : {}) });
   }
   while (ctx.purchases.length > 20 && JSON.stringify(ctx).length > MAX_CHARS) ctx.purchases.length = Math.floor(ctx.purchases.length * 0.8);
   ctx.purchasesShown = ctx.purchases.length;
