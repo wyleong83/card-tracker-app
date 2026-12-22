@@ -81,7 +81,7 @@ export function bestByCategory(state, today) {
     if (!ranking.length) continue;
     out.push({
       category, channel,
-      best: { card: ranking[0].card.name, rewardPerRM100: round2(ranking[0].reward), estimate: !!ranking[0].estimated },
+      best: { cardId: ranking[0].card.id, card: ranking[0].card.name, rewardPerRM100: round2(ranking[0].reward), estimate: !!ranking[0].estimated },
       second: ranking[1] ? { card: ranking[1].card.name, rewardPerRM100: round2(ranking[1].reward), estimate: !!ranking[1].estimated } : null,
     });
   }
@@ -94,6 +94,6 @@ export function overviewFor(state, today) {
   return {
     cards: cards.map((c) => cardOverview(state, c, today, byTxn)),
     caps: capStatus(state, today).map((c) => ({ card: c.card.name, cap: c.label, unit: c.unit, used: c.used, limit: c.cap, full: c.full, resetsOn: addDays(c.end, 1), estimate: !!c.estimated })),
-    bestByCategory: bestByCategory(state, today),
+    bestByCategory: bestByCategory(state, today).map(({ best: { cardId, ...best }, ...r }) => ({ ...r, best })), // eslint-disable-line no-unused-vars
   };
 }

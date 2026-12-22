@@ -49,7 +49,7 @@ export function buildContext(state, parsed, today) {
     purchase: { amountRM: answer.perHundred ? null : answer.amount, category: parsed.category, channel: parsed.channel, date: parsed.date },
     perRM100: answer.perHundred,
     cards,
-    capFill: answer.caps.map((c) => ({ card: c.card.name, cap: c.label, unit: c.unit, used: c.used, limit: c.cap, full: c.full, backOn: addDays(c.end, 1), estimate: c.estimated })),
+    capFill: answer.caps.map((c) => ({ card: c.card.name, cap: c.label, unit: c.unit, used: c.used, limit: c.cap, full: c.full, ...(c.locked ? { lockedUntilSpendRM: c.minSpend, moreSpendNeededRM: c.toGo } : {}), backOn: addDays(c.end, 1), estimate: c.estimated })),
     engineRanking: answer.ranking.map((r) => ({
       card: r.card.name, rewardRM: r.reward, estimate: r.estimated, usedFirst: !!r.usedFirst,
       blocked: r.blocked.map((b) => ({ rule: b.rule.name, why: b.why, toGoRM: b.toGo })),
@@ -64,6 +64,8 @@ export function buildContext(state, parsed, today) {
 const MAX_PURCHASES = 300;
 const MAX_CHARS = 45000;
 const monthOf = (d, n) => { const [y, m] = d.slice(0, 7).split('-').map(Number); const t = y * 12 + (m - 1) - n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
+
+const withoutIds = (o) => ({ ...o, cards: o.cards.map(({ cardId, ...c }) => c) }); // eslint-disable-line no-unused-vars
 
 export function buildRecordsContext(state, today) {
   const cards = (state.cards || []).filter((c) => !c.deleted);
@@ -85,7 +87,7 @@ export function buildRecordsContext(state, today) {
     cards: base.cards.map((c) => ({ ...c, bank: (cards.find((x) => x.name === c.name) || {}).bank || '' })),
     capFill: base.capFill,
     monthly,
-    overview: overviewFor(state, today),
+    overview: withoutIds(overviewFor(state, today)),
     totalPurchasesRecorded: live.length,
     purchases: [],
   };

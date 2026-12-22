@@ -1,5 +1,5 @@
 // Bump both when you ship. The script version must match SCRIPT_VERSION in apps-script/Code.gs.
-export const APP_VERSION = '2026-12-22.4';
+export const APP_VERSION = '2026-12-23.1';
 export const EXPECTED_SCRIPT_VERSION = '2026-12-22.1';
 export const UPDATE_STEPS = 'In Apps Script paste the latest Code.gs and press Ctrl+S, then Deploy > Manage deployments > pencil icon > Version: New version > Deploy.';
 

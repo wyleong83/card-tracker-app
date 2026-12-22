@@ -3,6 +3,8 @@ import { CATEGORIES, recommend, capStatus, summary, fmtRM, ruleMatches, addDays,
 import { cardLabel } from '../txnform.js';
 import { chips, segmented, field, input, gauge, bars, empty, pill, button } from '../ui.js';
 import { parseMoney } from '../ui.js';
+import { alerts, bestToday, missed } from '../insights.js';
+import { editTxn } from './log.js';
 
 export const title = 'Now';
 const st = { category: 'Groceries', amount: '', channel: 'store', date: '' };
@@ -56,6 +58,7 @@ export function renderAnswer(ctx, target, query) {
       parts.length ? h('ul', { class: 'why' }, parts.map((p) => h('li', {}, query.amount > 0 && parts.length > 1 ? `${fmtRM(p.spend)} at ` : '', p.name))) : null,
       best.usedFirst ? h('p', { class: 'why-first', id: 'used-first', text: usedFirstReason(best.usedFirst) }) : null,
       best.unknown ? h('p', { class: 'note' }, 'The rate for this card is not set, so the reward is unknown. Set it in Cards.') : null,
+      best.unlocked > 0 ? h('p', { class: 'note', id: 'unlock-note' }, `Includes ${fmtRM(best.unlocked)} this purchase unlocks on what you already spent.`) : null,
       needMin ? h('p', { class: 'note' }, `Spend ${fmtRM(needMin.toGo)} more this cycle on this card to unlock ${needMin.rule.name}.`) : null));
   if (recs.length > 1) {
     target.append(h('div', { class: 'next' }, h('h3', {}, 'Next best'),
@@ -106,6 +109,21 @@ export function render(ctx) {
     answer));
   update();
 
+  const notes = alerts(ctx.state, today);
+  if (notes.length) {
+    el.append(h('section', { class: 'panel', 'aria-labelledby': 'a-h', id: 'alerts' }, h('h2', { id: 'a-h' }, 'Needs attention'),
+      h('ul', { class: 'list' }, notes.slice(0, 5).map((n) => h('li', {}, h('a', { class: `row tap alert ${n.level}`, href: `#/cards/${encodeURIComponent(n.cardId)}`, 'data-kind': n.kind },
+        h('span', { class: 'grow' }, h('strong', { text: n.title }), h('span', { class: 'muted small', text: n.text })), h('span', { class: 'muted', 'aria-hidden': 'true' }, '›')))))));
+  }
+
+  const best = bestToday(ctx.state, today);
+  if (best.length) {
+    el.append(h('section', { class: 'panel', 'aria-labelledby': 'b-h', id: 'best-today' }, h('h2', { id: 'b-h' }, 'Best card today'),
+      h('ul', { class: 'list' }, best.map((g) => h('li', { class: 'row' },
+        h('span', { class: 'grow' }, h('strong', { text: g.card }), h('span', { class: 'muted small', text: g.categories.join(', ') + (g.channel === 'online' ? ' (online)' : '') })),
+        h('span', { class: 'right' }, h('span', { class: 'num', text: `${Number(g.per100.toFixed(2))}%` }), g.estimated ? pill('estimate', 'est') : null))))));
+  }
+
   const caps = capStatus(ctx.state, today).sort((a, b) => (b.full - a.full) || (b.pct - a.pct));
   el.append(h('section', { class: 'panel', 'aria-labelledby': 'c-h' }, h('h2', { id: 'c-h' }, 'Caps'),
     caps.length ? h('div', { class: 'stack gauges', id: 'gauges' }, groupByCard(caps).map((g) => (g.caps.length === 1 ? gauge(g.caps[0])
@@ -122,9 +140,21 @@ export function render(ctx) {
     h('div', { class: 'stats' },
       h('div', { class: 'stat' }, h('span', { class: 'muted' }, 'Spent'), h('span', { class: 'num big', id: 'month-spend', text: fmtRM(sum.spend) })),
       h('div', { class: 'stat' }, h('span', { class: 'muted' }, 'Rewards'), h('span', { class: 'num big', id: 'month-reward', text: fmtRM(sum.reward) }))),
+    missedBlock(ctx, month),
     byCard.length ? h('div', {}, h('h3', {}, 'By card'), bars(byCard)) : h('p', { class: 'muted' }, 'No purchases yet this month. Scan a receipt to start.'),
     byCat.length ? h('div', {}, h('h3', {}, 'By category'), bars(byCat)) : null));
   return { el, title };
+}
+
+// What the month would have earned with the best card each time.
+function missedBlock(ctx, month) {
+  const m = missed(ctx.state, month);
+  if (m.total < 0.01) return null;
+  return h('details', { class: 'missed', id: 'missed' },
+    h('summary', {}, `Could have earned ${fmtRM(m.total)} more${m.estimated ? ' (estimate)' : ''}`),
+    h('ul', { class: 'list' }, m.items.slice(0, 8).map((x) => h('li', {}, h('button', { type: 'button', class: 'row tap', onclick: () => editTxn(ctx, x.txn) },
+      h('span', { class: 'grow' }, h('strong', { text: x.txn.merchant || x.txn.category }), h('span', { class: 'muted small', text: `${fmtDate(x.txn.date)}, ${fmtRM(x.txn.amount)}. Better on ${x.card.name}` })),
+      h('span', { class: 'num', text: `+${fmtRM(x.gain)}` }))))));
 }
 
 // One heading per card when it has several capped rules, so the same card name is not repeated.

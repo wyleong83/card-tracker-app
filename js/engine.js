@@ -235,6 +235,14 @@ export function ledger(state) {
 
 const isActive = (c) => live(c) && (c.status || 'active') === 'active';
 
+// How far a card is from the minimum spend of a rule, in the period that holds `date`.
+function minSpendState(state, card, rule, date, idx) {
+  if (!(rule.minSpend > 0)) return { locked: false };
+  const spent = cardPeriodSpend(state, card, rule, { date }, idx);
+  const toGo = round2(Math.max(0, rule.minSpend - spent));
+  return { locked: toGo > 0, minSpend: rule.minSpend, spent: round2(spent), toGo };
+}
+
 export function capStatus(state, date) {
   const idx = indexState(state);
   const { pools } = ledger(state);
@@ -269,7 +277,9 @@ export function capStatus(state, date) {
         unit, used: round2(used), cap, pct: cap > 0 ? Math.min(1, used / cap) : 0,
         full, estimated: group.some((r) => r.estimated),
         spendLeft: spendLeft == null ? null : round2(Math.max(0, spendLeft)),
-        end: period.end, unknown: group.every((r) => !hasRate(r)),
+        totalPool: totalPoolKey(rule), topRate: best ? best.rate : 0,
+        ...minSpendState(state, card, rule, date, idx),
+        start: period.start, end: period.end, unknown: group.every((r) => !hasRate(r)),
       });
     }
     const cardRules = idx.rulesByCard.get(card.id) || [];
@@ -294,11 +304,26 @@ export function capStatus(state, date) {
         unit: 'reward', used: round2(used), cap, pct: cap > 0 ? Math.min(1, used / cap) : 0,
         full, estimated: group.some((r) => r.estimated),
         spendLeft: full ? 0 : best && best.rate > 0 ? round2(Math.max(0, (cap - used) / best.rate)) : null,
-        end: period.end, unknown: group.every((r) => !hasRate(r)),
+        ...minSpendState(state, card, rule, date, idx),
+        start: period.start, end: period.end, unknown: group.every((r) => !hasRate(r)),
       });
+      // a category can never earn more than what is left of the overall cap
+      for (const c of out) {
+        if (c.card.id !== card.id || c.totalPool !== totalPoolKey(rule)) continue;
+        const left = Math.max(0, cap - used);
+        if (full) { c.full = true; c.spendLeft = 0; }
+        else if (c.spendLeft != null && c.topRate > 0) c.spendLeft = round2(Math.min(c.spendLeft, left / c.topRate));
+      }
     }
   }
   return out;
+}
+
+// What one more purchase changes in this card's total reward.
+function unlockGain(state, card, purchase) {
+  const one = { cards: [card], rules: state.rules, adjusts: state.adjusts, txns: (state.txns || []).filter((t) => live(t) && t.cardId === card.id) };
+  const sum = (s) => { let n = 0; for (const v of ledger(s).byTxn.values()) n += v.reward; return n; };
+  return sum({ ...one, txns: [...one.txns, { ...purchase, id: '\uffff', cardId: card.id }] }) - sum(one);
 }
 
 export function recommend(state, { amount, category, channel, date }) {
@@ -310,8 +335,15 @@ export function recommend(state, { amount, category, channel, date }) {
   for (const card of idx.cards.values()) {
     if (!isActive(card)) continue;
     const r = allocate(state, pools, card, purchase, { idx, addSelf: true });
+    // Reaching a minimum spend also pays on what was already bought this period. Count that gain for this purchase.
+    let unlocked = 0;
+    if ((idx.rulesByCard.get(card.id) || []).some((x) => x.minSpend > 0)) {
+      unlocked = Math.max(0, unlockGain(state, card, purchase) - r.reward);
+      if (unlocked < 0.005) unlocked = 0;
+    }
+    r.reward += unlocked;
     out.push({
-      card, reward: round2(r.reward), raw: r.reward, estimated: r.estimated, unknown: r.unknown,
+      card, unlocked: round2(unlocked), reward: round2(r.reward), raw: r.reward, estimated: r.estimated, unknown: r.unknown,
       splits: r.splits, blocked: r.blocked,
     });
   }

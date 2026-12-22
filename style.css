@@ -234,3 +234,17 @@ dl.facts dd { margin: 0; }
 .card-group { display: flex; flex-direction: column; gap: 12px; }
 .card-group-name { margin: 0; font-size: 1rem; }
 .card-group .gauge { margin-left: 0; }
+
+.gauge.locked .fill { background: var(--muted); }
+.pill.locked { background: var(--line); color: var(--ink); }
+.panel .row .grow > .small { display: block; }
+.row .right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.alert { text-decoration: none; color: inherit; }
+.alert.high strong { color: var(--red); }
+.missed > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 650; color: var(--accent); }
+.bubble p { white-space: pre-line; }
+.ask-more { align-self: flex-start; }
+.missed > summary { justify-content: space-between; gap: 10px; list-style: none; }
+.missed > summary::-webkit-details-marker { display: none; }
+.missed > summary::after { content: "›"; font-size: 1.3rem; transition: transform .2s; }
+.missed[open] > summary::after { transform: rotate(90deg); }

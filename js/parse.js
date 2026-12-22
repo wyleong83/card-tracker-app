@@ -289,7 +289,19 @@ export function decideCard(evs, cards) {
     const ids = new Set(matched.map((m) => m.hit.length === 1 ? m.hit[0].id : '?'));
     if (matched.length > 1 && ids.size > 1) { out.last4 = matched[0].l4; return out; } // two different saved cards read: let the user choose
     out.last4 = matched[0].l4;
-    if (matched[0].hit.length === 1) { out.cardId = matched[0].hit[0].id; out.conf = 'high'; }
+    if (matched[0].hit.length === 1) {
+      const card = matched[0].hit[0], l4 = matched[0].l4;
+      out.cardId = card.id; out.conf = 'high';
+      // Another saved card ends in almost the same number: one misread digit would swap them. Ask unless the
+      // number was read twice, or the receipt's brand line points to this card and not to the other one.
+      const twin = open.filter((c) => c.id !== card.id && (c.last4 || []).some((x) => x.length === l4.length && [...x].filter((ch, i) => ch !== l4[i]).length === 1));
+      if (twin.length) {
+        const reads = evs.filter((e) => e.digits.includes(l4)).length;
+        const brands = new Set(evs.flatMap((e) => e.brand));
+        const brandOk = brands.has(card.id) && !twin.some((c) => brands.has(c.id));
+        if (reads < 2 && !brandOk) { out.conf = 'low'; out.note = 'twin'; }
+      }
+    }
     return out;
   }
   if (digits.length) return out; // a full number was read and no saved card has it: an unknown card, do not guess
@@ -652,7 +664,7 @@ export function mergeReceipts(texts, ctx = {}) {
     shopOptions = known.options.filter((n) => n !== merchant);
   }
   return {
-    merchant, amount, date, last4, cardId: dec.cardId, category: finalCategory, channel, confidence: conf,
+    merchant, amount, date, last4, cardId: dec.cardId, cardNote: dec.note, category: finalCategory, channel, confidence: conf,
     candidates: { amount: [...new Set([amount, ...ranked.map((r) => r.value)].filter((v) => v != null))] }, shopMatched: !!(known && known.level === 'high'), rawMerchant, shopOptions,
     passes: list.length, poorRead: poor,
   };
@@ -696,6 +708,7 @@ export function parseQuestion(text, today) {
     ['Shopping', /\b(shopping|shoes?|kasut|clothes|baju|bag|beg|mall|fashion|electronics?|laptop|phone|gadget|furniture|uniqlo|ikea|watch)\b/],
   ];
   let category = 'Other';
+  const known = rules.some(([, re]) => re.test(lower));
   for (const [cat, re] of rules) if (re.test(lower)) { category = cat; break; }
 
   // channel
@@ -725,5 +738,5 @@ export function parseQuestion(text, today) {
       }
     }
   }
-  return { amount, category, channel, date };
+  return { amount, category, channel, date, known };
 }

@@ -1,6 +1,8 @@
 import { h, clear, fmtDate } from '../dom.js';
 import { answerLocal, answerFor, buildContext, buildRecordsContext, buildResearchContext } from '../localask.js';
 import { fmtRM } from '../engine.js';
+import { localFacts, isPlainPick } from '../facts.js';
+import { parseQuestion } from '../parse.js';
 import { button, pill, input } from '../ui.js';
 
 export const title = 'Ask';
@@ -8,7 +10,7 @@ export const volatile = true;
 const msgs = [];
 let busy = false;
 
-const SUGGEST = ['RM300 shoes on Shopee tomorrow', 'isi minyak RM80 Sabtu', 'When are my statements and bills due?', 'Where should I spend this month?', 'What are the perks and annual fees of my cards?', 'Research the best cashback card in Malaysia'];
+const SUGGEST = ['RM300 shoes on Shopee tomorrow', 'When are my statements and bills due?', 'Where should I spend this month?', 'How much cap is left?', 'What rebate did I miss?', 'What are the perks and annual fees of my cards?', 'Research the best cashback card in Malaysia'];
 
 function verdictBubble(v, label) {
   const best = v.best;
@@ -30,27 +32,37 @@ export function render(ctx) {
     clear(log);
     if (!msgs.length) {
       log.append(h('div', { class: 'chat-empty' },
-        h('p', { class: 'lead' }, 'Ask which card to use for something you plan to buy. I only answer card, cap and rebate questions.'),
-        ctx.configured() && ctx.online ? null : h('p', { class: 'muted' }, 'Offline answers use your saved rules on this phone. Connect your sheet to also ask Gemini.'),
+        h('p', { class: 'lead' }, 'Ask which card to use, or about caps, due dates, fees and spending. Common questions are answered on your phone at once. Gemini takes the rest.'),
+        ctx.configured() && ctx.online ? null : h('p', { class: 'muted' }, 'Gemini is not reachable now. Answers come from your saved rules.'),
         h('div', { class: 'chips wrap' }, SUGGEST.map((s) => h('button', { type: 'button', class: 'chip', onclick: () => send(s) }, s)))));
     }
     for (const m of msgs) {
       if (m.role === 'user') log.append(h('div', { class: 'bubble user', text: m.text }));
       else if (m.kind === 'verdict') log.append(verdictBubble(m.verdict, m.label));
       else log.append(h('div', { class: 'bubble bot' + (m.error ? ' err' : '') }, m.label ? h('div', { class: 'bubble-label' }, pill(m.label, m.error ? 'err' : 'ok')) : null, h('p', { text: m.text }), (m.sources && m.sources.length) ? h('ul', { class: 'sources small', 'aria-label': 'Sources' }, m.sources.map((x) => h('li', {}, h('a', { href: x.uri, target: '_blank', rel: 'noopener noreferrer', text: x.title })))) : null));
+      if (m.more && !busy && ctx.configured() && ctx.online) log.append(h('button', { type: 'button', class: 'chip ask-more', onclick: () => { const q = m.more; m.more = ''; send(q, true); } }, 'Ask Gemini too'));
     }
     if (busy) log.append(h('div', { class: 'bubble bot' }, h('p', { class: 'muted', id: 'thinking' }, 'Thinking')));
     log.scrollTop = log.scrollHeight;
   };
   const field = input({ id: 'ask-input', placeholder: 'e.g. RM250 groceries on Saturday', 'aria-label': 'Your question', enterkeyhint: 'send', autocapitalize: 'sentences' });
 
-  async function send(text) {
+  async function send(text, gemini = false) {
     text = String(text || '').trim();
     if (!text || busy) return;
     field.value = '';
-    msgs.push({ role: 'user', text });
-    busy = true; paint();
     const today = ctx.today();
+    if (!gemini) {
+      msgs.push({ role: 'user', text });
+      // Settled on the phone when it can be: instant, works offline, and leaves the free Gemini quota alone.
+      const fact = localFacts(ctx.state, text, today);
+      if (fact) { msgs.push({ role: 'bot', kind: 'text', label: 'From your phone', text: fact.text, more: text }); paint(); return; }
+      const guess = parseQuestion(text, today);
+      if (isPlainPick(text, guess) && ctx.live.cards.some((c) => c.status === 'active')) {
+        msgs.push({ role: 'bot', kind: 'verdict', verdict: answerFor(ctx.state, guess), label: 'From your rules', more: text }); paint(); return;
+      }
+    }
+    busy = true; paint();
     const local = (note) => {
       const v = answerLocal(ctx.state, text, today);
       msgs.push({ role: 'bot', kind: 'verdict', verdict: v, label: 'Offline answer' });

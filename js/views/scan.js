@@ -236,6 +236,12 @@ function confirm(ctx, rerender) {
     out.append(row);
   }
 
+  if (p.cardNote === 'twin' && p.cardId) {
+    const mine = ctx.live.cards.find((c) => c.id === p.cardId);
+    const twin = ctx.live.cards.find((c) => c.id !== p.cardId && (c.last4 || []).some((x) => x.length === 4 && [...x].filter((ch, i) => ch !== p.last4[i]).length === 1));
+    if (mine && twin) out.append(h('p', { class: 'small', id: 'twin-note' }, `Read as ${cardLabel(mine)}. ${cardLabel(twin)} differs by one digit, so check the card.`));
+  }
+
   // digits found that match no card
   if (p.last4 && !p.cardId) {
     const cards = ctx.live.cards.filter((c) => c.status !== 'archived');

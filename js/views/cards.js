@@ -3,6 +3,7 @@ import { CATEGORIES, periodOf, poolKey, totalPoolKey, fmtRM } from '../engine.js
 import { cardOverview } from '../overview.js';
 import { ledger } from '../engine.js';
 import { scrub } from '../safe.js';
+import { statementChecks, checkId } from '../insights.js';
 import { field, input, select, sheet, confirmSheet, button, pill, empty, parseMoney, fmtInput } from '../ui.js';
 
 export const title = 'Cards';
@@ -206,6 +207,41 @@ function adjustSheet(ctx, card, pool) {
   });
 }
 
+// Compare the bank's real rebate for a closed statement with the app's figure.
+function checkSheet(ctx, card, c) {
+  sheet('Rebate the bank paid', (close) => {
+    const inp = input({ id: 'chk-actual', inputmode: 'decimal', value: c.actual == null ? '' : fmtInput(c.actual), placeholder: '0.00' });
+    const err = h('p', { class: 'error', role: 'alert', id: 'chk-err', hidden: true });
+    return h('div', { class: 'stack form' },
+      h('p', {}, `${card.name}, ${fmtDate(c.start)} to ${fmtDate(c.end)}. The app expects ${fmtRM(c.expected)} on ${fmtRM(c.spend)} of recorded spend.`),
+      field('Rebate on the statement (RM)', inp, { hint: 'The figure can only match if every purchase of this statement is recorded.' }), err,
+      h('div', { class: 'row-end' }, button('Cancel', { kind: 'ghost', onclick: () => close() }),
+        button('Save', { kind: 'primary', id: 'chk-save', onclick: async () => {
+          const v = parseMoney(inp.value);
+          if (v == null || v < 0) { err.textContent = 'Enter the rebate in RM. Use 0 if there was none.'; err.hidden = false; return; }
+          close();
+          await ctx.save('adjusts', { ...(c.row || {}), id: checkId(card.id, c.end), used: v, full: false, deleted: false });
+          ctx.toast('Saved.');
+        } })));
+  });
+}
+
+function checkPanel(ctx, card) {
+  const rows = statementChecks(ctx.state, card, ctx.today());
+  if (!rows.length) return null;
+  return h('section', { class: 'panel', 'aria-labelledby': 'chk-h', id: 'check-panel' }, h('h2', { id: 'chk-h' }, 'Statement check'),
+    h('p', { class: 'muted' }, 'Enter the rebate the bank really paid. The app compares it and can correct an estimated rate.'),
+    h('ul', { class: 'list' }, rows.map((c) => h('li', { class: 'row' },
+      h('span', { class: 'grow' }, h('strong', { text: `Statement ${fmtDate(c.end)}` }),
+        h('span', { class: 'muted small', text: c.actual == null ? `Expected ${fmtRM(c.expected)}` : `Expected ${fmtRM(c.expected)}, bank paid ${fmtRM(c.actual)} (${Math.abs(c.diff) < 0.05 ? 'matches' : `${fmtRM(Math.abs(c.diff))} ${c.diff > 0 ? 'more' : 'less'}`})` }),
+        c.suggest ? button(`Set "${c.suggest.rule.name}" to ${pct(c.suggest.rate)}`, { class: 'small', 'data-suggest': c.end, onclick: async () => {
+          const old = ctx.state.rules.find((r) => r.id === c.suggest.rule.id);
+          await ctx.save('rules', { ...old, rate: c.suggest.rate });
+          ctx.toast(`Rate set to ${pct(c.suggest.rate)}.`, { label: 'Undo', onAction: () => ctx.save('rules', old) });
+        } }) : null),
+      button(c.actual == null ? 'Enter' : 'Change', { class: 'small', 'data-check': c.end, onclick: () => checkSheet(ctx, card, c) })))));
+}
+
 async function removeCard(ctx, card) {
   const n = ctx.live.txns.filter((t) => t.cardId === card.id).length;
   const ok = await confirmSheet(n
@@ -250,6 +286,9 @@ function detail(ctx, card) {
       h('dt', {}, 'Annual fee'), h('dd', { id: 'f-fee' }, ov.annualFeeRM > 0 ? `${fmtRM(ov.annualFeeRM)} on ${when(ov.annualFeeDate, ov.daysToAnnualFee)}${ov.annualFeeWaiver ? '. ' + ov.annualFeeWaiver : ''}` : (ov.annualFeeRM === 0 ? 'No annual fee' : 'Not set'))),
     ov.perks ? h('p', { class: 'small', id: 'f-perks' }, h('strong', { text: 'Perks: ' }), ov.perks) : null,
     h('p', { class: 'muted small', text: 'Spend counts only purchases you have recorded.' })));
+
+  const chk = checkPanel(ctx, card);
+  if (chk) el.append(chk);
 
   const rules = ctx.live.rules.filter((r) => r.cardId === card.id);
   el.append(h('section', { class: 'panel', 'aria-labelledby': 'rules-h' },

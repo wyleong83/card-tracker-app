@@ -81,21 +81,21 @@ export function empty(title, body, action) {
 // Cap gauge: the signature element. State is words and icon as well as colour.
 export function gauge(cap, opts = {}) {
   const pct = Math.max(0, Math.min(1, cap.pct));
-  const state = cap.full ? 'full' : pct >= 0.8 ? 'near' : 'ok';
+  const state = cap.locked ? 'locked' : cap.full ? 'full' : pct >= 0.8 ? 'near' : 'ok';
   const unitText = cap.unit === 'reward' ? 'reward' : 'spend';
-  const tag = cap.full ? ['Full', 'full'] : pct >= 0.8 ? ['Near cap', 'near'] : null;
+  const tag = cap.locked ? ['Locked', 'locked'] : cap.full ? ['Full', 'full'] : pct >= 0.8 ? ['Near cap', 'near'] : null;
   const g = h('div', { class: `gauge ${state}`, role: 'group', 'aria-label': `${cap.card.name}, ${cap.label}` },
     h('div', { class: 'gauge-head' },
       h('div', { class: 'gauge-title' }, opts.hideCard ? h('strong', { text: cap.label }) : h('strong', { text: cap.card.name }), opts.hideCard ? null : h('span', { class: 'muted', text: cap.label })),
       h('div', { class: 'gauge-tags' },
-        tag ? h('span', { class: 'pill ' + tag[1] }, tag[1] === 'full' ? icon('x', 14) : icon('warn', 14), tag[0]) : null,
+        tag ? h('span', { class: 'pill ' + tag[1] }, tag[1] === 'full' ? icon('x', 14) : tag[1] === 'near' ? icon('warn', 14) : null, tag[0]) : null,
         cap.estimated ? pill('estimate', 'est') : null)),
     h('div', { class: 'bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': cap.cap, 'aria-valuenow': Math.min(cap.used, cap.cap),
       'aria-valuetext': `${fmtRM(cap.used)} of ${fmtRM(cap.cap)} ${unitText}${cap.full ? ', full' : ''}` },
     h('div', { class: 'fill', vars: { '--w': `${Math.round(pct * 100)}%` } })),
     h('div', { class: 'gauge-foot' },
       h('span', { text: `${fmtRM(cap.used)} of ${fmtRM(cap.cap)} ${unitText}` }),
-      h('span', { class: 'muted', text: cap.full ? `Back ${fmtDate(addDays(cap.end, 1))}` : cap.spendLeft != null ? `${fmtRM(cap.spendLeft)} spend left · resets ${fmtDate(addDays(cap.end, 1))}` : `Resets ${fmtDate(addDays(cap.end, 1))}` })));
+      h('span', { class: 'muted', text: cap.locked ? `Spend ${fmtRM(cap.toGo)} more by ${fmtDate(cap.end)} to unlock` : cap.full ? `Back ${fmtDate(addDays(cap.end, 1))}` : cap.spendLeft != null ? `${fmtRM(cap.spendLeft)} spend left · resets ${fmtDate(addDays(cap.end, 1))}` : `Resets ${fmtDate(addDays(cap.end, 1))}` })));
   return g;
 }
 
