@@ -1,5 +1,6 @@
 import { h, clear, fmtDate, fmtMonth } from '../dom.js';
 import { CATEGORIES, recommend, capStatus, summary, fmtRM, ruleMatches, addDays, usedFirstReason, poolKey } from '../engine.js';
+import { cardLabel } from '../txnform.js';
 import { chips, segmented, field, input, gauge, bars, empty, pill, button } from '../ui.js';
 import { parseMoney } from '../ui.js';
 
@@ -107,7 +108,8 @@ export function render(ctx) {
 
   const caps = capStatus(ctx.state, today).sort((a, b) => (b.full - a.full) || (b.pct - a.pct));
   el.append(h('section', { class: 'panel', 'aria-labelledby': 'c-h' }, h('h2', { id: 'c-h' }, 'Caps'),
-    caps.length ? h('div', { class: 'stack gauges', id: 'gauges' }, caps.map(gauge))
+    caps.length ? h('div', { class: 'stack gauges', id: 'gauges' }, groupByCard(caps).map((g) => (g.caps.length === 1 ? gauge(g.caps[0])
+      : h('div', { class: 'card-group', role: 'group', 'aria-label': g.card.name }, h('h3', { class: 'card-group-name', text: cardLabel(g.card) }), ...g.caps.map((c) => gauge(c, { hideCard: true }))))))
       : h('p', { class: 'muted' }, 'No caps yet. When a rule has a cap, its gauge shows here.')));
 
   const month = today.slice(0, 7);
@@ -123,4 +125,14 @@ export function render(ctx) {
     byCard.length ? h('div', {}, h('h3', {}, 'By card'), bars(byCard)) : h('p', { class: 'muted' }, 'No purchases yet this month. Scan a receipt to start.'),
     byCat.length ? h('div', {}, h('h3', {}, 'By category'), bars(byCat)) : null));
   return { el, title };
+}
+
+// One heading per card when it has several capped rules, so the same card name is not repeated.
+function groupByCard(caps) {
+  const out = [], at = new Map();
+  for (const c of caps) {
+    if (!at.has(c.card.id)) { at.set(c.card.id, { card: c.card, caps: [] }); out.push(at.get(c.card.id)); }
+    at.get(c.card.id).caps.push(c);
+  }
+  return out;
 }

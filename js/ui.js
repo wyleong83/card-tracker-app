@@ -79,14 +79,14 @@ export function empty(title, body, action) {
 }
 
 // Cap gauge: the signature element. State is words and icon as well as colour.
-export function gauge(cap) {
+export function gauge(cap, opts = {}) {
   const pct = Math.max(0, Math.min(1, cap.pct));
   const state = cap.full ? 'full' : pct >= 0.8 ? 'near' : 'ok';
   const unitText = cap.unit === 'reward' ? 'reward' : 'spend';
   const tag = cap.full ? ['Full', 'full'] : pct >= 0.8 ? ['Near cap', 'near'] : null;
   const g = h('div', { class: `gauge ${state}`, role: 'group', 'aria-label': `${cap.card.name}, ${cap.label}` },
     h('div', { class: 'gauge-head' },
-      h('div', { class: 'gauge-title' }, h('strong', { text: cap.card.name }), h('span', { class: 'muted', text: cap.label })),
+      h('div', { class: 'gauge-title' }, opts.hideCard ? h('strong', { text: cap.label }) : h('strong', { text: cap.card.name }), opts.hideCard ? null : h('span', { class: 'muted', text: cap.label })),
       h('div', { class: 'gauge-tags' },
         tag ? h('span', { class: 'pill ' + tag[1] }, tag[1] === 'full' ? icon('x', 14) : icon('warn', 14), tag[0]) : null,
         cap.estimated ? pill('estimate', 'est') : null)),

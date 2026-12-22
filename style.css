@@ -230,3 +230,7 @@ dl.facts dd { margin: 0; }
 .photo-card { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .photo-card img { display: block; width: 100%; height: 110px; object-fit: contain; background: #000; border-radius: 8px; }
 .photo-card .row-end { flex-wrap: wrap; gap: 6px; justify-content: flex-start; }
+
+.card-group { display: flex; flex-direction: column; gap: 12px; }
+.card-group-name { margin: 0; font-size: 1rem; }
+.card-group .gauge { margin-left: 0; }
