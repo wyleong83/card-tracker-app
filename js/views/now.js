@@ -1,5 +1,5 @@
 import { h, clear, fmtDate, fmtMonth } from '../dom.js';
-import { CATEGORIES, recommend, capStatus, summary, fmtRM, ruleMatches, addDays, usedFirstReason, poolKey } from '../engine.js';
+import { CATEGORIES, recommend, capStatus, summary, fmtRM, ruleMatches, addDays, usedFirstReason, poolKey, totalPoolKey } from '../engine.js';
 import { cardLabel } from '../txnform.js';
 import { chips, segmented, field, input, gauge, bars, empty, pill, button } from '../ui.js';
 import { parseMoney } from '../ui.js';
@@ -69,7 +69,7 @@ export function renderAnswer(ctx, target, query) {
   const skip = [];
   for (const r of recs) {
     for (const b of r.blocked.filter((x) => x.why === 'full')) {
-      const cap = caps.find((c) => c.card.id === r.card.id && c.pool === poolKey(b.rule) && c.full);
+      const cap = caps.find((c) => c.card.id === r.card.id && (c.pool === poolKey(b.rule) || (c.total && c.pool === totalPoolKey(b.rule))) && c.full);
       skip.push({ card: r.card.name, rule: b.rule.name, end: cap ? cap.end : '' });
     }
   }

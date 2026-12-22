@@ -1,5 +1,5 @@
 import { h, clear, icon, fmtDate } from '../dom.js';
-import { CATEGORIES, periodOf, poolKey, fmtRM } from '../engine.js';
+import { CATEGORIES, periodOf, poolKey, totalPoolKey, fmtRM } from '../engine.js';
 import { cardOverview } from '../overview.js';
 import { ledger } from '../engine.js';
 import { scrub } from '../safe.js';
@@ -21,9 +21,11 @@ export function ruleSummary(r) {
   if (r.days === 'weekend') bits.push('weekends'); else if (r.days === 'weekday') bits.push('weekdays');
   if (r.capReward != null) bits.push(`cap ${fmtRM(r.capReward)} reward`);
   if (r.capSpend != null) bits.push(`cap ${fmtRM(r.capSpend)} spend`);
+  if (r.totalGroup && r.totalCap != null) bits.push(`counts toward ${r.totalGroup}, max ${fmtRM(r.totalCap)} in total`);
+  else if (r.totalGroup) bits.push(`counts toward ${r.totalGroup}`);
   if (r.minSpend != null) bits.push(`needs ${fmtRM(r.minSpend)} spend`);
   if (r.useFirst) bits.push('use first');
-  if (r.capReward != null || r.capSpend != null) bits.push(r.period === 'statement' ? 'resets each statement' : 'resets each month');
+  if (r.capReward != null || r.capSpend != null || (r.totalGroup && r.totalCap != null)) bits.push(r.period === 'statement' ? 'resets each statement' : 'resets each month');
   return bits.join(' · ');
 }
 
@@ -91,7 +93,7 @@ function check(id, label, checked, onchange) {
 }
 
 export function ruleSheet(ctx, card, existing) {
-  const r = existing || { name: '', categories: [], channels: ['*'], days: 'any', rate: null, capReward: null, capSpend: null, minSpend: null, capGroup: '', period: 'statement', kind: 'cash', estimated: false, useFirst: false, source: '' };
+  const r = existing || { name: '', categories: [], channels: ['*'], days: 'any', rate: null, capReward: null, capSpend: null, minSpend: null, capGroup: '', totalGroup: '', totalCap: null, period: 'statement', kind: 'cash', estimated: false, useFirst: false, source: '' };
   sheet(existing ? 'Edit rule' : 'Add a rule', (close) => {
     const name = input({ id: 'rf-name', value: r.name, placeholder: 'e.g. 5% on weekends', autocapitalize: 'sentences' });
     const allCats = (r.categories || []).includes('*');
@@ -112,6 +114,8 @@ export function ruleSheet(ctx, card, existing) {
     const capS = input({ id: 'rf-caps', inputmode: 'decimal', value: fmtInput(r.capSpend), placeholder: 'No cap' });
     const minS = input({ id: 'rf-min', inputmode: 'decimal', value: fmtInput(r.minSpend), placeholder: 'None' });
     const grp = input({ id: 'rf-group', value: r.capGroup || '', placeholder: 'Leave empty if not shared' });
+    const totG = input({ id: 'rf-totg', value: r.totalGroup || '', placeholder: 'e.g. Total rebate. Empty if none' });
+    const totC = input({ id: 'rf-totc', inputmode: 'decimal', value: fmtInput(r.totalCap), placeholder: 'Max reward across the group' });
     const per = select([['calendar', 'Each calendar month'], ['statement', 'Each statement cycle']], r.period || 'statement', { id: 'rf-period' });
     const est = check('rf-est', 'This rate is an estimate', !!r.estimated);
     const first = check('rf-first', 'Use this first when it applies', !!r.useFirst);
@@ -126,6 +130,9 @@ export function ruleSheet(ctx, card, existing) {
       h('div', { class: 'grid2' }, field('Cap on reward (RM)', capR), field('Cap on spend (RM)', capS)),
       field('Minimum spend to earn (RM)', minS, { hint: 'Spend needed on this card in the cap period before this rule pays.' }),
       field('Shared cap name', grp, { hint: 'Rules with the same name on this card share one cap.' }),
+      h('fieldset', { class: 'field' }, h('legend', { class: 'lbl' }, 'Overall cap across categories'),
+        h('p', { class: 'muted' }, 'For cards with one total rebate limit and a smaller limit per category. Put the per-category limit above, then give every category rule the same overall name here.'),
+        h('div', { class: 'grid2' }, field('Overall cap name', totG), field('Overall cap on reward (RM)', totC))),
       field('Cap resets', per), est, first, field('Source', src), err,
       h('div', { class: 'row-end' }, button('Cancel', { kind: 'ghost', onclick: () => close() }),
         button('Save rule', { kind: 'primary', id: 'rf-save', onclick: async () => {
@@ -140,13 +147,21 @@ export function ruleSheet(ctx, card, existing) {
           else if (!channels.length) msg = 'Choose at least one way of paying.';
           else if (rateTxt !== '' && (ratePct == null || ratePct < 0 || ratePct > 100)) msg = 'Earn rate must be a number from 0 to 100.';
           else if (caps.some((c, i) => (c == null ? capsTxt(i) !== '' : c < 0))) msg = 'Caps and minimum spend must be numbers, zero or more.';
+          const totName = totG.value.trim();
+          const totVal = totC.value.trim() === '' ? null : parseMoney(totC.value);
+          if (!msg && totC.value.trim() !== '' && (totVal == null || totVal < 0)) msg = 'Overall cap must be a number, zero or more.';
+          if (!msg && totC.value.trim() !== '' && !totName) msg = 'Give the overall cap a name so rules can share it.';
+          if (!msg && totName && totVal == null && !ctx.live.rules.some((x) => x.cardId === card.id && x.id !== r.id && x.totalGroup === totName && x.totalCap != null)) msg = 'Enter the overall cap amount for this group.';
           err.textContent = msg; err.hidden = !msg;
           if (msg) return;
           function capsTxt(i) { return [capR, capS, minS][i].value.trim(); }
           close();
           await ctx.save('rules', { ...r, cardId: card.id, name: name.value.trim(), categories, channels, days: days.value,
             rate: ratePct == null ? null : ratePct / 100, kind: kind.value, capReward: caps[0], capSpend: caps[1], minSpend: caps[2],
-            capGroup: grp.value.trim(), period: per.value, estimated: est.querySelector('input').checked, useFirst: first.querySelector('input').checked, source: src.value.trim() });
+            capGroup: grp.value.trim(), totalGroup: totName, totalCap: totName ? totVal : null, period: per.value, estimated: est.querySelector('input').checked, useFirst: first.querySelector('input').checked, source: src.value.trim() });
+          if (totName && totVal != null) {
+            for (const o of ctx.live.rules.filter((x) => x.cardId === card.id && x.id !== r.id && x.totalGroup === totName && x.totalCap !== totVal)) await ctx.save('rules', { ...o, totalCap: totVal });
+          }
           ctx.toast('Rule saved.');
         } })));
   });
@@ -161,6 +176,13 @@ function cappedPools(ctx, card) {
     if (seen.has(pk)) { seen.get(pk).names.push(r.name); continue; }
     const period = periodOf(r, card, today);
     seen.set(pk, { rule: r, names: [r.name], id: `${pk}|${period.key}`, period });
+  }
+  // overall caps shared across categories count rewards only
+  for (const r of ctx.live.rules.filter((x) => x.cardId === card.id && x.totalGroup && x.totalCap != null)) {
+    const pk = totalPoolKey(r);
+    if (seen.has(pk)) continue;
+    const period = periodOf(r, card, today);
+    seen.set(pk, { rule: { ...r, capReward: r.totalCap, capSpend: null }, names: [`${r.totalGroup} (overall)`], id: `${pk}|${period.key}`, period });
   }
   return [...seen.values()];
 }

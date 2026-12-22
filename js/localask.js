@@ -40,7 +40,7 @@ export function buildContext(state, parsed, today) {
     rules: (state.rules || []).filter((r) => !r.deleted && r.cardId === c.id).map((r) => ({
       name: r.name, categories: r.categories, channels: r.channels, days: r.days,
       ratePercent: r.rate == null ? null : Math.round(r.rate * 1e6) / 1e4,
-      capRewardRM: r.capReward, capSpendRM: r.capSpend, minSpendRM: r.minSpend,
+      capRewardRM: r.capReward, capSpendRM: r.capSpend, overallCapName: r.totalGroup || null, overallCapRewardRM: r.totalGroup ? r.totalCap : null, minSpendRM: r.minSpend,
       estimate: !!r.estimated, kind: r.kind, useFirst: !!r.useFirst,
     })),
   }));

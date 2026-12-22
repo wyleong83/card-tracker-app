@@ -53,6 +53,12 @@ export function periodOf(rule, card, date) {
 }
 
 export const poolKey = (rule) => `${rule.cardId}:${rule.capGroup || rule.id}`;
+// Overall reward cap shared by several rules on one card (for example one total rebate, with a smaller limit per category).
+export const totalPoolKey = (rule) => (rule.totalGroup ? `${rule.cardId}:T:${rule.totalGroup}` : null);
+const totalCapOf = (rules, rule) => {
+  const caps = rules.filter((r) => r.totalGroup === rule.totalGroup && typeof r.totalCap === 'number' && isFinite(r.totalCap)).map((r) => r.totalCap);
+  return caps.length ? Math.max(...caps) : null;
+};
 const live = (r) => r && !r.deleted;
 
 function indexState(state) {
@@ -146,6 +152,19 @@ export function allocate(state, pools, card, purchase, opts = {}) {
     } else if (rule.capReward != null && rule.capReward - rew <= EPS) {
       room = 0;
     }
+    let tk = null;
+    const tcap = rule.totalGroup ? totalCapOf(rules, rule) : null;
+    if (tcap != null) {
+      tk = `${totalPoolKey(rule)}|${period.key}`;
+      const tb = pools.get(tk) || { spend: 0, reward: 0 };
+      const tov = local.get(tk) || { spend: 0, reward: 0 };
+      const tadj = idx.adjusts.get(tk);
+      let trew = tb.reward + tov.reward;
+      if (tadj && !tadj.full) trew += Number(tadj.used) || 0;
+      if (tadj && tadj.full) room = 0;
+      else if (hasRate(rule) && rule.rate > 0) room = Math.min(room, (tcap - trew) / rule.rate);
+      else if (tcap - trew <= EPS) room = 0;
+    }
     if (room < EPS) {
       blocked.push({ rule, why: 'full', toGo: 0 });
       continue;
@@ -154,8 +173,12 @@ export function allocate(state, pools, card, purchase, opts = {}) {
     const earn = hasRate(rule) ? take * rule.rate : 0;
     if (!hasRate(rule)) unknown = true;
     if (rule.estimated && earn > 0) estimated = true;
-    splits.push({ ruleId: rule.id, poolId: pk, spend: take, reward: earn });
+    splits.push({ ruleId: rule.id, poolId: pk, totalPoolId: tk, spend: take, reward: earn });
     local.set(pk, { spend: ov.spend + take, reward: ov.reward + earn });
+    if (tk) {
+      const tov2 = local.get(tk) || { spend: 0, reward: 0 };
+      local.set(tk, { spend: tov2.spend + take, reward: tov2.reward + earn });
+    }
     reward += earn;
     remaining -= take;
   }
@@ -195,6 +218,12 @@ export function ledger(state) {
       p.spend += s.spend;
       p.reward += s.reward;
       pools.set(s.poolId, p);
+      if (s.totalPoolId) {
+        const tp = pools.get(s.totalPoolId) || { spend: 0, reward: 0 };
+        tp.spend += s.spend;
+        tp.reward += s.reward;
+        pools.set(s.totalPoolId, tp);
+      }
     }
     byTxn.set(t.id, {
       reward: res.reward, estimated: res.estimated, unknown: res.unknown,
@@ -240,6 +269,31 @@ export function capStatus(state, date) {
         unit, used: round2(used), cap, pct: cap > 0 ? Math.min(1, used / cap) : 0,
         full, estimated: group.some((r) => r.estimated),
         spendLeft: spendLeft == null ? null : round2(Math.max(0, spendLeft)),
+        end: period.end, unknown: group.every((r) => !hasRate(r)),
+      });
+    }
+    const cardRules = idx.rulesByCard.get(card.id) || [];
+    const doneTotals = new Set();
+    for (const rule of cardRules) {
+      if (!rule.totalGroup || doneTotals.has(rule.totalGroup)) continue;
+      doneTotals.add(rule.totalGroup);
+      const cap = totalCapOf(cardRules, rule);
+      if (cap == null) continue;
+      const group = cardRules.filter((r) => r.totalGroup === rule.totalGroup);
+      const period = periodOf(rule, card, date);
+      const pk = `${totalPoolKey(rule)}|${period.key}`;
+      const base = pools.get(pk) || { spend: 0, reward: 0 };
+      const adj = idx.adjusts.get(pk);
+      let used = base.reward;
+      if (adj && !adj.full) used += Number(adj.used) || 0;
+      const full = !!(adj && adj.full) || used >= cap - EPS;
+      const best = group.filter(hasRate).sort((a, b) => b.rate - a.rate)[0];
+      out.push({
+        card, pool: totalPoolKey(rule), total: true,
+        label: `${rule.totalGroup} · all categories`,
+        unit: 'reward', used: round2(used), cap, pct: cap > 0 ? Math.min(1, used / cap) : 0,
+        full, estimated: group.some((r) => r.estimated),
+        spendLeft: full ? 0 : best && best.rate > 0 ? round2(Math.max(0, (cap - used) / best.rate)) : null,
         end: period.end, unknown: group.every((r) => !hasRate(r)),
       });
     }
