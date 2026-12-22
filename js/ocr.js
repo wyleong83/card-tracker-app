@@ -220,6 +220,109 @@ export function needThirdPass(texts, quality, ctx = {}) {
   return m.poorRead || m.confidence.amount !== 'high' || m.confidence.date !== 'high' || (cardSlip && !m.last4 && !m.cardId);
 }
 
+// A second, narrow look at the card number. On a terminal slip the masked number ("VISA ************4321") is small
+// and dotted, so the full-page passes often drop its last digits. This finds the word that names the card network,
+// crops the row under it from the same picture with hardly any blur, and reads digits and stars only, several
+// crops at several sizes. The last four digits that most readings agree on come back as one "CARD NO" line.
+// It only ever feeds the card match against saved cards, and never anything that leaves the phone.
+const NET_WORD = /^(visa|master\s?card|mastercard|amex|unionpay)\W*$/i;
+export function networkWords(data) {
+  const out = [];
+  for (const b of (data && data.blocks) || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
+    for (const w of l.words || []) if (w.bbox && NET_WORD.test(String(w.text || '').trim())) out.push(w.bbox);
+  }
+  return out.slice(0, 3);
+}
+export function voteLast4(readings) {
+  const count = new Map();
+  for (const t of readings) {
+    const seen = new Set();
+    for (const m of String(t).matchAll(/(?<!\d)(\d{4})(?!\d)/g)) seen.add(m[1]);
+    for (const d of seen) count.set(d, (count.get(d) || 0) + 1);
+  }
+  const ranked = [...count.entries()].sort((x, y) => y[1] - x[1]);
+  if (!ranked.length || ranked[0][1] < 2) return '';
+  if (ranked[1] && ranked[1][1] === ranked[0][1]) return ''; // a tie is no vote
+  return ranked[0][0];
+}
+const ROW_CROPS = [[0.3, 1.9], [0.1, 2.0], [0.0, 2.4]];
+export async function readCardLine(worker, bmp, cfg, data) {
+  const { canvas } = renderPass(bmp, { ...cfg, blur: 0.35 });
+  const readings = [];
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '0123456789*' });
+    for (const bb of networkWords(data)) {
+      const h = Math.max(14, bb.y1 - bb.y0), ww = Math.max(40, bb.x1 - bb.x0);
+      for (const [a, z] of ROW_CROPS) for (const scale of [2, 3]) {
+        const x0 = Math.max(0, Math.round(bb.x0 - ww * 0.3)), x1 = Math.min(canvas.width, Math.round(bb.x0 + ww * 8));
+        const y0 = Math.max(0, Math.round(bb.y1 + h * a)), y1 = Math.min(canvas.height, Math.round(bb.y1 + h * z));
+        if (x1 - x0 < 40 || y1 - y0 < 8) continue;
+        const c = document.createElement('canvas');
+        c.width = (x1 - x0) * scale; c.height = (y1 - y0) * scale;
+        const g = c.getContext('2d');
+        g.imageSmoothingQuality = 'high';
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(canvas, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
+        const res = await worker.recognize(c, {}, { text: true });
+        readings.push(String((res && res.data && res.data.text) || ''));
+      }
+      if (voteLast4(readings)) break;
+    }
+  } finally { await worker.setParameters({ tessedit_char_whitelist: '' }); }
+  const d = voteLast4(readings);
+  return d ? `CARD NO: ************${d}` : '';
+}
+
+// A close look at the TOTAL row. The full-page passes blur the page to even out the light, and on a hand-held photo
+// that is enough to turn a 0 into a 9 or a 5 into a 6. Here the row to the right of each "TOTAL" word is cut from a
+// barely blurred copy, enlarged and read with only digits and a dot allowed, a few ways. The value most of those
+// reads agree on comes back with how many agreed (parse.js only trusts it when it is also among the page readings).
+const TOTAL_WORD = /^(total|jumlah|amount)\W*$/i;
+export function totalWords(data) {
+  const out = [];
+  for (const b of (data && data.blocks) || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
+    for (const w of l.words || []) if (w.bbox && TOTAL_WORD.test(String(w.text || '').trim())) out.push(w.bbox);
+  }
+  return out;
+}
+export function voteAmount(readings) {
+  const count = new Map();
+  for (const t of readings) {
+    const seen = new Set();
+    for (const m of String(t).matchAll(/(?<![\d.])(\d{1,6})\s?\.\s?(\d{2})(?!\d)/g)) seen.add(`${m[1]}.${m[2]}`);
+    for (const v of seen) count.set(v, (count.get(v) || 0) + 1);
+  }
+  const ranked = [...count.entries()].sort((x, y) => y[1] - x[1]);
+  if (!ranked.length) return null;
+  if (ranked[1] && ranked[1][1] === ranked[0][1]) return { value: null, votes: 0, total: readings.length };
+  return { value: parseFloat(ranked[0][0]), votes: ranked[0][1], total: readings.length };
+}
+const AMT_CROPS = [[-0.35, 0.45], [-0.1, 0.7], [-0.6, 0.25]];
+export async function readAmountLook(worker, bmp, cfg, data) {
+  const { canvas } = renderPass(bmp, { ...cfg, blur: 0.35 });
+  const readings = [];
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '0123456789.' });
+    for (const bb of totalWords(data).slice(-3)) {
+      const h = Math.max(14, bb.y1 - bb.y0), ww = Math.max(40, bb.x1 - bb.x0);
+      for (const [a, z] of AMT_CROPS) for (const scale of [2, 3]) {
+        const x0 = Math.min(canvas.width - 40, Math.round(bb.x1 + ww * 0.2)), x1 = Math.min(canvas.width, Math.round(bb.x1 + ww * 7));
+        const y0 = Math.max(0, Math.round(bb.y0 + h * a)), y1 = Math.min(canvas.height, Math.round(bb.y1 + h * z));
+        if (x1 - x0 < 40 || y1 - y0 < 8) continue;
+        const c = document.createElement('canvas');
+        c.width = (x1 - x0) * scale; c.height = (y1 - y0) * scale;
+        const g = c.getContext('2d');
+        g.imageSmoothingQuality = 'high';
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(canvas, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
+        const res = await worker.recognize(c, {}, { text: true });
+        readings.push(String((res && res.data && res.data.text) || ''));
+      }
+    }
+  } finally { await worker.setParameters({ tessedit_char_whitelist: '' }); }
+  return { ...(voteAmount(readings) || { value: null, votes: 0, total: 0 }), readings };
+}
+
 export function renderPass(bmp, cfg) {
   const w0 = bmp.width || bmp.naturalWidth, h0 = bmp.height || bmp.naturalHeight;
   const s = planScale(w0, h0, cfg.size);
@@ -291,6 +394,7 @@ export async function readReceiptPasses(fileOrBlob, onProgress, opts = {}) {
   const passes = opts.passes || PASSES;
   const texts = [];
   const timings = [];
+  const looks = []; // the prepared picture and word boxes of each pass, for the card-number look
   let bmp = null;
   try {
     if (onProgress) onProgress({ status: 'preparing image', progress: 0 });
@@ -306,7 +410,31 @@ export async function readReceiptPasses(fileOrBlob, onProgress, opts = {}) {
       progressCb = (m) => { if (onProgress && typeof m.progress === 'number') onProgress({ status: label, progress: (i + (m.status === 'recognizing text' ? m.progress : 0)) / total(i < 2 ? 2 : 3) }); };
       const res = await worker.recognize(canvas, {}, { text: true, blocks: true });
       texts.push(String((res && res.data && res.data.text) || ''));
+      looks.push({ cfg: passes[i], data: res && res.data });
       timings.push({ pass: i + 1, seconds: (performance.now() - t0) / 1000, angle, quality: readQuality(res && res.data) });
+    }
+    // Amount look: only when the page readings are not already all agreed and well read.
+    if (!opts.noLook && texts.length) {
+      const m0 = mergeReceipts(texts, { cards: (opts.ctx && opts.ctx.cards) || [], txns: [], today: (opts.ctx && opts.ctx.today) || localToday(), quality: timings.map((x) => x.quality) });
+      if (m0.confidence.amount !== 'high') {
+        for (const lk of looks) {
+          let al = null;
+          try { al = await readAmountLook(worker, bmp, lk.cfg, lk.data); } catch (e) { al = null; }
+          if (al && al.value != null && al.votes >= 3) { texts.amountLook = { value: al.value, votes: al.votes, total: al.total }; break; }
+        }
+      }
+    }
+    // Card-number look: only when a card slip was read and no saved card came out of it.
+    if (!opts.noCardLook && texts.length) {
+      const m = mergeReceipts(texts, { cards: (opts.ctx && opts.ctx.cards) || [], txns: [], today: (opts.ctx && opts.ctx.today) || localToday(), quality: timings.map((x) => x.quality), amountLook: texts.amountLook });
+      const slip = texts.some((t) => /\b(visa|amex|master\s?card|contactless|approval|appr\s*code)\b/i.test(t));
+      if (slip && !m.cardId) {
+        for (const lk of looks) {
+          let band = '';
+          try { band = await readCardLine(worker, bmp, lk.cfg, lk.data); } catch (e) { band = ''; }
+          if (band) { texts[0] = `${texts[0]}\n${band}`; timings.cardLook = band; break; }
+        }
+      }
     }
     texts.timings = timings;
     return texts;

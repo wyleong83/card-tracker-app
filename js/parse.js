@@ -30,7 +30,8 @@ function validDate(y, m, d) {
 const iso = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
 const MONTHS = { jan: 1, feb: 2, mar: 3, mac: 3, apr: 4, may: 5, mei: 5, jun: 6, jul: 7, aug: 8, ogo: 8, sep: 9, oct: 10, okt: 10, nov: 11, dec: 12, dis: 12 };
 const monthOf = (w) => MONTHS[String(w).slice(0, 3).toLowerCase()] || 0;
-const yr = (s) => (s.length === 2 ? 2000 + +s : +s);
+// a two-digit year, or a four-digit one whose leading 2 was misread as 0 ("0026" is 2026)
+const yr = (s) => (s.length === 2 ? 2000 + +s : /^00\d\d$/.test(s) ? 2000 + +s.slice(2) : +s);
 
 function daysBetween(a, b) {
   const pa = a.split('-').map(Number), pb = b.split('-').map(Number);
@@ -79,7 +80,8 @@ function findMoney(line) {
 
 const SKIP = /\b(SUB\s*-?\s*TOTAL|TAX|SST|GST|CHANGE|CHG|TENDER(?:ED)?|CASH|ROUND(?:ING)?|ROUNDING|DISCOUNT|DISC|SAVING|SAVINGS|QTY|SERVICE\s*CHARGE|SHIPPING|MERCHANDISE|VOLUME|PRICE|UNIT)\b/i;
 const TIER1 = /(GRAND\s*TOTAL|NET\s*TOTAL|TOTAL\s*SALE|ORDER\s*TOTAL|TOTAL\s*PAYABLE|TOTAL\s*DUE|AMOUNT\s*DUE|AMOUNT\s*PAYABLE|TOTAL\s*PAYMENT|TOTAL\s*AMOUNT)/i;
-const TIER2 = /\bTOTAL\b|\bJUMLAH\b/i;
+// TOTAL as OCR often prints it: ToraL, T0TAL, TOTA1
+const TIER2 = /\bT[O0Q][TRI7F]A[L1I]\b|\bJUMLAH\b/i;
 const TIER3 = /\b(AMOUNT|AMT|SALE|BAYARAN)\b/i;
 const SPENT = /\b(spent|purchase|transaction|txn|trx|charged|debited|paid|payment of|used for|dibelanjakan)\b/i;
 const BAL = /(bal|balance|available|avail|limit|points|earn|reward|baki)\W*$/i;
@@ -320,6 +322,10 @@ export function decideCard(evs, cards) {
 
 // ---------- matching a shop you already saved ----------
 const compact = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+// Looks the same after the usual print and OCR slips: 0/o, 1/l/i, 5/s, 8/b, rn/m. Case and symbols such as "@" are gone already.
+const loose = (s) => compact(s).replace(/rn/g, 'm').replace(/[0]/g, 'o').replace(/[1i]/g, 'l').replace(/5/g, 's').replace(/8/g, 'b');
+const STOP = new Set(['at', 'the', 'of', 'and', 'sdn', 'bhd', 'berhad', 'cafe', 'restaurant', 'restoran', 'kedai', 'store', 'outlet']);
+const tokens = (s) => String(s || '').toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 2 && !STOP.has(t)).map((t) => loose(t));
 function editDistance(a, b) {
   if (a === b) return 0;
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
@@ -363,12 +369,23 @@ export function matchKnownShop(rawName, rawTexts, txns) {
   if (!shops.length) return null;
   const top = (Array.isArray(rawTexts) ? rawTexts : [rawTexts]).flatMap((t) => String(t || '').split(/\r?\n/).slice(0, 14).map(compact).filter((l) => l.length >= 3));
   const guess = compact(rawName);
+  const guessL = loose(rawName);
+  const topL = (Array.isArray(rawTexts) ? rawTexts : [rawTexts]).flatMap((t) => String(t || '').split(/\r?\n/).slice(0, 14).map(loose).filter((l) => l.length >= 3));
+  const topTok = (Array.isArray(rawTexts) ? rawTexts : [rawTexts]).flatMap((t) => String(t || '').split(/\r?\n/).slice(0, 14).map(tokens)).concat([tokens(rawName)]);
   const scored = shops.map((sh) => {
     let score = similar(guess, sh.key);
+    const keyL = loose(sh.name), shTok = tokens(sh.name);
+    score = Math.max(score, similar(guessL, keyL) * 0.99);
     for (const l of top) {
       if (sh.key.length >= 5 && l.includes(sh.key)) score = Math.max(score, 0.97);
       else score = Math.max(score, similar(l, sh.key) * 0.98);
     }
+    for (const l of topL) {
+      if (keyL.length >= 5 && l.includes(keyL)) score = Math.max(score, 0.96);
+      else score = Math.max(score, similar(l, keyL) * 0.97);
+    }
+    // every word of the saved name is on one line of the receipt, in any case and with any symbols between them
+    if (shTok.length && shTok.join('').length >= 5 && topTok.some((tk) => shTok.every((w) => tk.includes(w)))) score = Math.max(score, 0.95);
     return { sh, score };
   }).filter((x) => x.score >= 0.68).sort((a, b) => b.score - a.score || b.sh.n - a.sh.n);
   if (!scored.length) return null;
@@ -382,7 +399,7 @@ export function matchKnownShop(rawName, rawTexts, txns) {
 const KEYWORDS = [
   ['Petrol', ['petronas', 'petron', 'shell', 'bhp', 'caltex', 'setel', 'petrol station', 'stesen minyak']],
   ['Pharmacy', ['guardian', 'watsons', 'caring pharmacy', 'caring', 'big pharmacy', 'farmasi', 'pharmacy', 'apotek']],
-  ['Groceries', ['lotus', 'aeon', 'giant', 'jaya grocer', 'village grocer', 'econsave', 'mydin', 'nsk', '99 speedmart', 'speedmart', 'tesco', 'kk mart', 'cold storage', '7-eleven', 'supermarket', 'hypermarket', 'grocer']],
+  ['Groceries', ['lotus', 'aeon', 'giant', 'jaya grocer', 'village grocer', 'econsave', 'mydin', 'nsk', '99 speedmart', 'speedmart', 'tesco', 'kk mart', 'cold storage', '7-eleven', 'supermarket', 'hypermarket', 'hyper', 'grocer']],
   ['Online shopping', ['shopee', 'lazada', 'temu', 'zalora', 'amazon', 'aliexpress', 'taobao', 'shein', 'tiktok shop']],
   ['E-wallet top-up', ['touch n go', "touch 'n go", 'tng', 'boost', 'grabpay', 'grab', 'top up', 'topup', 'reload']],
   ['Mobile bill', ['maxis', 'celcomdigi', 'celcom', 'digi', 'u mobile', 'umobile', 'unifi', 'time dotcom', 'time internet', 'time fibre', 'hotlink', 'yes 4g']],
@@ -412,13 +429,22 @@ export function categoryFromKeywords(text) {
 
 const JUNK = /\b(tax\s*invoice|invoice|receipt|resit|welcome|thank|terima kasih|tel|telephone|fax|gst|sst|reg|co\.?\s*no|company|date|time|cashier|server|table|bill no|order|pump|www|http|@|sdn|bhd|jalan|jln|lorong|taman|lot|floor|level|no\.|copy|customer|merchant copy|sale slip|credit card|card no|approved|duplicate|order completed|order details)\b/i;
 
+// A line that is an address, not a shop: a unit number like "8-B2-1" or "504-202", a state, a street word, a postcode,
+// or a line that starts with "@" (the mall the shop is in).
+const ADDRESS = /(?:^|[\s,])[A-Za-z]{0,2}\d{1,3}[A-Za-z]?\s*[-\u2013/]\s*[A-Za-z]?\d{1,4}[A-Za-z]?(?=[\s,.]|$)|\b(?:bandar|jalan|jln|persiaran|lebuh|lorong|taman|pulau|penang|pulau pinang|selangor|kuala lumpur|johor|perak|sabah|sarawak|kedah|melaka|negeri sembilan|pahang|kelantan|terengganu|putrajaya|labuan)\b|\b\d{5}\b/i;
+const isAddressLine = (l) => /^\s*[@\u00a9(]/.test(l) || ADDRESS.test(l);
+
 function pickMerchant(text, originalLines) {
+  const first = pickMerchantFrom(text, originalLines, true);
+  return first.name ? first : pickMerchantFrom(text, originalLines, false);
+}
+function pickMerchantFrom(text, originalLines, skipAddress) {
   const lines = originalLines.map((l) => l.trim()).filter(Boolean);
   let m = /^(?:merchant|merchant name|kedai|store|outlet)\s*[:\-]\s*(.{3,60})$/im.exec(text);
   if (m) return { name: tidy(m[1]), conf: 'high' };
   m = /\b(?:spent|purchase|transaction|charged|paid)\b[^.\n]*?\b(?:at|@|di)\s+([A-Za-z0-9][A-Za-z0-9 &'.\-]{2,40}?)(?=\s+(?:on|pada|dated|using|with|via|\.)|[.,\n]|$)/i.exec(text);
   if (m) return { name: tidy(m[1]), conf: 'high' };
-  const top = lines.slice(0, 12).filter((l) => !isBankLine(l));
+  const top = lines.slice(0, 12).filter((l) => !isBankLine(l) && !(skipAddress && isAddressLine(l)));
   for (const l of top) {
     if (!/[A-Za-z]{3}/.test(l)) continue;
     const hit = categoryFromKeywords(l);
@@ -432,11 +458,21 @@ function pickMerchant(text, originalLines) {
   }
   return { name: '', conf: 'none' };
 }
+// stray marks at either end that OCR adds: a leading "\\" or "|", and a trailing scrap like "8Ho" (short, with a digit)
+function trimScraps(s) {
+  const w = String(s).trim().split(/\s+/);
+  while (w.length > 1 && /^[^A-Za-z0-9]+$/.test(w[0])) w.shift();
+  w[0] = (w[0] || '').replace(/^[^A-Za-z0-9@(]+/, '');
+  while (w.length > 1 && w[w.length - 1].length <= 3 && /\d/.test(w[w.length - 1]) && /[A-Za-z]/.test(w[w.length - 1])) w.pop();
+  return w.join(' ');
+}
 function tidy(s) {
+  s = trimScraps(s);
   let t = String(s).replace(/\s+/g, ' ').replace(/[*#|_~]+/g, ' ').replace(/\s*\([^)]*\)\s*$/, '').trim().replace(/[.,:;\-]+$/, '').trim();
   if (t.length > 60) t = t.slice(0, 60).trim();
   if (t === t.toUpperCase() && /[A-Z]{3}/.test(t)) {
     t = t.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\b(Sdn|Bhd)\b/g, (x) => x.toUpperCase());
+    t = t.replace(/(^|\s)([A-Z][a-z])(?=\s|$)/g, (m, sp, w) => (/^(?:An|Of|At|In|On|To|Or|Da|De|Le|La|El|Al)$/.test(w) ? m : sp + w.toUpperCase())); // two-letter outlet codes such as SC stay capitals
   }
   return t;
 }
@@ -542,8 +578,22 @@ export function mergeReceipts(texts, ctx = {}) {
     amounts.set(k, e);
   });
   const ranked = [...amounts.values()].sort((a, b) => b.sure - a.sure || b.n - a.n || a.first - b.first);
-  const amount = ranked.length ? ranked[0].value : null;
-  conf.amount = !ranked.length ? 'none' : ranked.length === 1 && ranked[0].n >= 2 && ranked[0].sure >= 2 && !poor ? 'high' : 'low';
+  // High when every reading agrees on one value and the picture was read well. A poor photo makes the same digit
+  // read wrong the same way twice, so two readings agreeing is not enough on its own. The one exception is when the
+  // readings differ only in the sen (the cents, under RM0.10 apart), a clear majority agrees, and a close look at the
+  // TOTAL row (ctx.amountLook, see ocr.js: cut sharp, enlarged, digits only) gives the same value. The worst case of
+  // that exception is a few sen, so it is trusted; any larger doubt stays 'low' and the form asks to check.
+  const top = ranked[0], second = ranked[1];
+  const look = ctx.amountLook && ctx.amountLook.value != null ? ctx.amountLook : null;
+  const cents = (v) => Math.round(v * 100);
+  let amount = top ? top.value : null;
+  if (top && look && look.votes >= 4 && look.votes >= look.total * 0.6 && ranked.some((r) => cents(r.value) === cents(look.value))) amount = look.value;
+  const lookAgrees = !!(top && look && look.votes >= 2 && cents(look.value) === cents(amount));
+  const senOnly = !!top && ranked.every((r) => Math.abs(r.value - top.value) < 0.095);
+  const majority = !!top && top.n >= 2 && top.sure >= 2 && (!second || top.n > second.n);
+  conf.amount = !ranked.length ? 'none'
+    : ranked.length === 1 && top.n >= 2 && top.sure >= 2 && !poor ? 'high'
+    : senOnly && majority && lookAgrees && cents(amount) === cents(top.value) ? 'high' : 'low';
 
   // date
   const dates = new Map();
@@ -603,7 +653,7 @@ export function mergeReceipts(texts, ctx = {}) {
   }
   return {
     merchant, amount, date, last4, cardId: dec.cardId, category: finalCategory, channel, confidence: conf,
-    candidates: { amount: ranked.map((r) => r.value) }, shopMatched: !!(known && known.level === 'high'), rawMerchant, shopOptions,
+    candidates: { amount: [...new Set([amount, ...ranked.map((r) => r.value)].filter((v) => v != null))] }, shopMatched: !!(known && known.level === 'high'), rawMerchant, shopOptions,
     passes: list.length, poorRead: poor,
   };
 }

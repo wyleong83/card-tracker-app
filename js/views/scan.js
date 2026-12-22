@@ -73,7 +73,7 @@ async function runOcr(ctx, rerender) {
       if (l && m.status) l.textContent = tag(0) + m.status.charAt(0).toUpperCase() + m.status.slice(1);
     }, { ctx: { cards: ctx.live.cards, today: ctx.today() } });
     sc.text = texts.map((t, i) => (texts.length > 1 ? `--- read ${i + 1} ---\n` : '') + t).join('\n');
-    sc.parsed = mergeReceipts(texts, { cards: ctx.live.cards, txns: ctx.live.txns, today: ctx.today(), quality: (texts.timings || []).map((x) => x.quality) });
+    sc.parsed = mergeReceipts(texts, { cards: ctx.live.cards, txns: ctx.live.txns, today: ctx.today(), quality: (texts.timings || []).map((x) => x.quality), amountLook: texts.amountLook });
     // Detail photos: one good read each, only to guess what was bought.
     const detail = [];
     for (let i = 1; i < files.length; i++) {
@@ -82,7 +82,7 @@ async function runOcr(ctx, rerender) {
           const b = bar(), l = label();
           if (b && typeof m.progress === 'number') b.style.setProperty('--w', Math.max(5, Math.round(((i + m.progress) / files.length) * 100)) + '%');
           if (l && m.status) l.textContent = tag(i) + m.status.charAt(0).toUpperCase() + m.status.slice(1);
-        }, { needMore: () => false });
+        }, { needMore: () => false, noLook: true, noCardLook: true });
         const q = (t.timings || []).map((x) => x.quality);
         let best = 0; q.forEach((v, k) => { if (v > (q[best] || 0)) best = k; });
         detail.push(t[best] || t[0] || '');
@@ -224,9 +224,10 @@ function confirm(ctx, rerender) {
         } }, n)))));
   }
   const cands = (p.candidates && p.candidates.amount) || [];
-  if (conf.amount === 'low' && cands.length) {
+  // Shown when the amount needs a check, and also when it was trusted but the sen digits were read two ways.
+  if ((conf.amount === 'low' && cands.length) || (cands.length > 1 && p.amount != null)) {
     const row = h('div', { class: 'cand', id: 'amt-cands' },
-      h('p', { class: 'small' }, cands.length > 1 ? 'The amount was read more than one way. Check against the photo.' : 'Check against the photo.'),
+      h('p', { class: 'small' }, conf.amount === 'low' ? (cands.length > 1 ? 'The amount was read more than one way. Check against the photo.' : 'Check against the photo.') : 'The last digits were read two ways. The first is used. Tap the other if it matches the photo.'),
       h('div', { class: 'chips wrap', role: 'group', 'aria-label': 'Amounts that were read' },
         ...cands.map((v, i) => h('button', { type: 'button', class: 'chip', id: `amt-cand-${i}`, onclick: () => {
           form.elements.amount.value = v.toFixed(2);

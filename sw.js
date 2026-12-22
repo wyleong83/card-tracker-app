@@ -1,6 +1,6 @@
 // Versioned precache. FILES and VERSION are rewritten by tools/stamp.mjs; do not edit by hand.
 /* stamp:begin */
-const VERSION = 'vbb3798699b';
+const VERSION = 'vaa2bd3c85e';
 const FILES = [
   "./",
   "icons/180.png",
