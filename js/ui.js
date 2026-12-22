@@ -71,6 +71,14 @@ export function chips(label, options, value, onChange) {
 
 export function pill(text, kind = '') { return h('span', { class: 'pill ' + kind }, text); }
 export function button(text, { kind = '', icon: ic, class: extra = '', ...rest } = {}) {
+  if (typeof rest.onclick === 'function') { // a second tap while the first is still working does nothing
+    const run = rest.onclick; let busy = false;
+    rest.onclick = (e) => {
+      if (busy) return;
+      const r = run(e);
+      if (r && typeof r.then === 'function') { busy = true; const free = () => { busy = false; }; r.then(free, (err) => { free(); throw err; }); }
+    };
+  }
   return h('button', { type: 'button', class: ['btn', kind, extra].filter(Boolean).join(' '), ...rest }, ic ? icon(ic, 20) : null, text);
 }
 
@@ -95,7 +103,7 @@ export function gauge(cap, opts = {}) {
     h('div', { class: 'fill', vars: { '--w': `${Math.round(pct * 100)}%` } })),
     h('div', { class: 'gauge-foot' },
       h('span', { text: `${fmtRM(cap.used)} of ${fmtRM(cap.cap)} ${unitText}` }),
-      h('span', { class: 'muted', text: cap.locked ? `Spend ${fmtRM(cap.toGo)} more by ${fmtDate(cap.end)} to unlock` : cap.full ? `Back ${fmtDate(addDays(cap.end, 1))}` : cap.spendLeft != null ? `${fmtRM(cap.spendLeft)} spend left · resets ${fmtDate(addDays(cap.end, 1))}` : `Resets ${fmtDate(addDays(cap.end, 1))}` })));
+      h('span', { class: 'muted', text: cap.noDay ? (cap.locked ? `Spend ${fmtRM(cap.toGo)} more to unlock. Statement day not set` : 'Statement day not set, so the reset date is unknown') : cap.locked ? `Spend ${fmtRM(cap.toGo)} more by ${fmtDate(cap.end)} to unlock` : cap.full ? `Back ${fmtDate(addDays(cap.end, 1))}` : cap.spendLeft != null ? `${fmtRM(cap.spendLeft)} spend left · resets ${fmtDate(addDays(cap.end, 1))}` : `Resets ${fmtDate(addDays(cap.end, 1))}` })));
   return g;
 }
 

@@ -4,7 +4,7 @@ import { txnForm } from '../txnform.js';
 import { sheet, button, empty, input, pill } from '../ui.js';
 
 export const title = 'Log';
-const st = { month: '', q: '' };
+const st = { month: '', q: '', on: '' };
 
 const shiftMonth = (key, n) => {
   const [y, m] = key.split('-').map(Number);
@@ -34,7 +34,8 @@ export function editTxn(ctx, t) {
 
 export function render(ctx) {
   const today = ctx.today();
-  if (!st.month) st.month = today.slice(0, 7);
+  if (!st.month || (st.on !== today && st.month === st.on.slice(0, 7))) st.month = today.slice(0, 7); // follow the calendar into a new month
+  st.on = today;
   if (ctx.navigated) st.q = ''; // a search does not follow you to another tab
   const el = h('div', { class: 'stack page' });
   const list = h('div', { class: 'stack', id: 'log-list' });
@@ -43,9 +44,9 @@ export function render(ctx) {
   const paint = () => {
     clear(list);
     const q = st.q.trim().toLowerCase();
-    const rows = ctx.live.txns.filter((t) => (q ? true : t.date.startsWith(st.month)) &&
+    const rows = ctx.live.txns.filter((t) => (q ? true : !t.date || t.date.startsWith(st.month)) &&
       (!q || `${t.merchant} ${t.category} ${t.note} ${(names.get(t.cardId) || {}).name || ''} ${t.amount}`.toLowerCase().includes(q)))
-      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1));
+      .sort((a, b) => (!a.date !== !b.date ? (a.date ? 1 : -1) : a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1));
     if (!rows.length) {
       list.append(empty(q ? 'Nothing matches' : 'No purchases this month', q ? 'Try another word, or clear the search.' : 'Scan a receipt or enter one by hand.',
         q ? null : button('Scan a receipt', { kind: 'primary', onclick: () => ctx.go('scan') })));
@@ -54,12 +55,12 @@ export function render(ctx) {
     const total = rows.reduce((s, t) => s + t.amount, 0);
     const reward = rows.reduce((s, t) => s + (ctx.ledger.byTxn.get(t.id) || { reward: 0 }).reward, 0);
     list.append(h('p', { class: 'muted sum-line', id: 'log-sum' }, `${rows.length} purchase${rows.length === 1 ? '' : 's'} · ${fmtRM(total)} spent · ${fmtRM(round2(reward))} earned`));
-    let day = '';
+    let day = null;
     let ul = null;
     for (const t of rows) {
       if (t.date !== day) {
         day = t.date;
-        list.append(h('h3', { class: 'day' }, fmtDate(t.date, true)));
+        list.append(h('h3', { class: 'day' }, t.date ? fmtDate(t.date, true) : 'Needs a date'));
         ul = h('ul', { class: 'list card-list' });
         list.append(ul);
       }

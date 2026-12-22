@@ -14,7 +14,7 @@ export function txnForm(ctx, v, { check = {}, idPrefix = 'tf' } = {}) {
   const cards = ctx.live.cards.filter((c) => c.status !== 'archived' || c.id === v.cardId);
   const merchant = input({ id: `${idPrefix}-merchant`, value: v.merchant || '', autocapitalize: 'words', placeholder: 'Shop name' });
   const amount = input({ id: `${idPrefix}-amount`, inputmode: 'decimal', value: v.amount == null ? '' : Number(v.amount).toFixed(2), placeholder: '0.00' });
-  const date = input({ id: `${idPrefix}-date`, type: 'date', value: v.date || ctx.today() });
+  const date = input({ id: `${idPrefix}-date`, type: 'date', value: v.date || (v.id ? '' : ctx.today()) });
   const card = select([['', 'Choose a card'], ...cards.map((c) => [c.id, c.status === 'archived' ? `${cardLabel(c)} (archived)` : c.status === 'paused' ? `${cardLabel(c)} (paused)` : cardLabel(c)])], v.cardId || '', { id: `${idPrefix}-card` });
   const cat = select(CATEGORIES, v.category || 'Other', { id: `${idPrefix}-category` });
   const chan = segmented('How you paid', CHANNELS, v.channel || 'store');
@@ -34,7 +34,7 @@ export function txnForm(ctx, v, { check = {}, idPrefix = 'tf' } = {}) {
   const errs = h('p', { class: 'error', role: 'alert', id: `${idPrefix}-err`, hidden: true });
   const el = h('div', { class: 'stack form' },
     field('Shop', merchant, { check: check.merchant }),
-    h('div', { class: 'grid2' }, field('Amount (RM)', amount, { check: check.amount }), field('Date', date, { check: check.date })),
+    h('div', { class: 'grid2' }, field('Amount (RM)', amount, { check: check.amount }), field('Date', date, { check: check.date || (v.id && !v.date) })),
     field('Card', card, { check: check.cardId }),
     field('Category', cat, { check: check.category }),
     h('div', { class: 'field' + (check.channel ? ' needs-check' : '') }, h('span', { class: 'lbl' }, 'Paid ', check.channel ? h('span', { class: 'check-tag' }, 'Check') : null), chan),

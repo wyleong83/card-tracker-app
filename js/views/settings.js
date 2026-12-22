@@ -126,6 +126,9 @@ export function render(ctx) {
     h('ul', { class: 'plain' },
       h('li', {}, 'Receipts are read on this phone. Images are not stored or sent.'),
       h('li', {}, 'Full card numbers are never saved. Only the last four digits.'),
-      h('li', {}, 'Gemini sees your question, card names, rules, cap usage and today’s date. Not shops or receipts.'))));
+      h('li', {}, 'Common questions are answered on this phone and send nothing.'),
+      h('li', {}, 'When Gemini answers about your records, it sees card names and banks, rules, caps, due dates, fees, perks, and purchases (shop, items, amount, date, category).'),
+      h('li', {}, 'A web research question sends only card names and banks.'),
+      h('li', {}, 'Card endings, expiry dates, security codes and notes are never sent to Gemini.'))));
   return { el, title };
 }

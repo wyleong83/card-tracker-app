@@ -676,6 +676,25 @@ const DAYS = [
   [/\b(wed(?:nesday)?|rabu)\b/i, 3], [/\b(thu(?:r|rs|rsday)?|khamis)\b/i, 4], [/\b(fri(?:day)?|jumaat)\b/i, 5],
   [/\b(sat(?:urday)?|sabtu)\b/i, 6],
 ];
+const CATEGORY_WORDS = [
+    ['Online shopping', /\b(shopee|lazada|temu|zalora|amazon|aliexpress|taobao|shein|tiktok shop|online shopping|beli online)\b/],
+    ['E-wallet top-up', /\b(top\s?-?up|reload|tng|touch\s?n?'?\s?go|boost|grabpay|e-?wallet)\b/],
+    ['Petrol', /\b(petrol|fuel|minyak|isi minyak|gas station|petronas|shell|petron|bhp|caltex|setel|ron\s?9[57])\b/],
+    ['Groceries', /\b(grocer(?:y|ies)|barang dapur|supermarket|pasar|tesco|lotus'?s?|aeon|giant|mydin|econsave|jaya grocer|village grocer|speedmart|nsk)\b/],
+    ['Pharmacy', /\b(pharmacy|farmasi|ubat|medicine|watsons|guardian|caring|vitamins?)\b/],
+    ['Mobile bill', /\b(phone bill|mobile bill|bil telefon|bil mobile|maxis|celcomdigi|celcom|digi|u mobile|unifi|hotlink|postpaid|broadband)\b/],
+    ['Utility bill', /\b(utility|utilities|electric(?:ity)?|elektrik|tnb|tenaga|water bill|bil air|air selangor|pba)\b/],
+    ['Insurance', /\b(insurance|insurans|takaful|premium)\b/],
+    ['Subscription', /\b(subscription|netflix|spotify|icloud|youtube premium|disney)\b/],
+    ['Government', /\b(saman|summons|road tax|cukai jalan|jpj|lhdn|income tax|cukai pendapatan|government|kerajaan)\b/],
+    ['Overseas', /\b(overseas|abroad|luar negara|singapore|japan|thailand|bangkok|tokyo|korea|london|usd|sgd|thb|jpy)\b/],
+    ['Travel', /\b(flight|tiket|ticket|hotel|airasia|agoda|trip\.com|travel|resort|holiday|bas|train)\b/],
+    ['Dining', /\b(dining|dinner|lunch|breakfast|makan|food|restaurant|restoran|cafe|coffee|kopi|kopitiam|mamak|brunch|eat|eating|starbucks|mcdonald'?s?|kfc|sushi|buffet)\b/],
+    ['Shopping', /\b(shopping|shoes?|kasut|clothes|baju|bag|beg|mall|fashion|electronics?|laptop|phone|gadget|furniture|uniqlo|ikea|watch)\b/],
+];
+// Every kind of spend a question mentions.
+export const categoriesIn = (text) => CATEGORY_WORDS.filter(([, re]) => re.test(String(text || '').toLowerCase())).map(([c]) => c);
+
 export function parseQuestion(text, today) {
   const q = String(text || '');
   const lower = q.toLowerCase();
@@ -691,22 +710,7 @@ export function parseQuestion(text, today) {
   if (amount != null && !(amount > 0)) amount = null;
 
   // category
-  const rules = [
-    ['Online shopping', /\b(shopee|lazada|temu|zalora|amazon|aliexpress|taobao|shein|tiktok shop|online shopping|beli online)\b/],
-    ['E-wallet top-up', /\b(top\s?-?up|reload|tng|touch\s?n?'?\s?go|boost|grabpay|e-?wallet)\b/],
-    ['Petrol', /\b(petrol|fuel|minyak|isi minyak|gas station|petronas|shell|petron|bhp|caltex|setel|ron\s?9[57])\b/],
-    ['Groceries', /\b(grocer(?:y|ies)|barang dapur|supermarket|pasar|tesco|lotus'?s?|aeon|giant|mydin|econsave|jaya grocer|village grocer|speedmart|nsk)\b/],
-    ['Pharmacy', /\b(pharmacy|farmasi|ubat|medicine|watsons|guardian|caring|vitamins?)\b/],
-    ['Mobile bill', /\b(phone bill|mobile bill|bil telefon|bil mobile|maxis|celcomdigi|celcom|digi|u mobile|unifi|hotlink|postpaid|broadband)\b/],
-    ['Utility bill', /\b(utility|utilities|electric(?:ity)?|elektrik|tnb|tenaga|water bill|bil air|air selangor|pba)\b/],
-    ['Insurance', /\b(insurance|insurans|takaful|premium)\b/],
-    ['Subscription', /\b(subscription|netflix|spotify|icloud|youtube premium|disney)\b/],
-    ['Government', /\b(saman|summons|road tax|cukai jalan|jpj|lhdn|income tax|cukai pendapatan|government|kerajaan)\b/],
-    ['Overseas', /\b(overseas|abroad|luar negara|singapore|japan|thailand|bangkok|tokyo|korea|london|usd|sgd|thb|jpy)\b/],
-    ['Travel', /\b(flight|tiket|ticket|hotel|airasia|agoda|trip\.com|travel|resort|holiday|bas|train)\b/],
-    ['Dining', /\b(dining|dinner|lunch|breakfast|makan|food|restaurant|restoran|cafe|coffee|kopi|kopitiam|mamak|brunch|eat|eating|starbucks|mcdonald'?s?|kfc|sushi|buffet)\b/],
-    ['Shopping', /\b(shopping|shoes?|kasut|clothes|baju|bag|beg|mall|fashion|electronics?|laptop|phone|gadget|furniture|uniqlo|ikea|watch)\b/],
-  ];
+  const rules = CATEGORY_WORDS;
   let category = 'Other';
   const known = rules.some(([, re]) => re.test(lower));
   for (const [cat, re] of rules) if (re.test(lower)) { category = cat; break; }

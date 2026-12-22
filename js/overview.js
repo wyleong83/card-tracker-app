@@ -77,7 +77,7 @@ export function bestByCategory(state, today) {
   const out = [];
   for (const category of CATEGORIES) {
     const channel = category === 'Online shopping' || category === 'E-wallet top-up' ? 'online' : 'store';
-    const ranking = recommend(state, { amount: 100, category, channel, date: today }).filter((r) => r.reward > 0);
+    const ranking = recommend(state, { category, channel, date: today }).filter((r) => r.reward > 0);
     if (!ranking.length) continue;
     out.push({
       category, channel,

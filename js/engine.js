@@ -21,6 +21,15 @@ function addMonths(y, m, n) {
   const t = y * 12 + (m - 1) + n;
   return { y: Math.floor(t / 12), m: (t % 12) + 1 };
 }
+// A date typed by hand ("22/12/2026", "2026-1-5") as YYYY-MM-DD. Empty when it is not a real date.
+export function cleanDate(v) {
+  const s = String(v == null ? '' : v).trim();
+  let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T ].*)?$/.exec(s), y, mo, d;
+  if (m) [y, mo, d] = [+m[1], +m[2], +m[3]];
+  else if ((m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})$/.exec(s))) [d, mo, y] = [+m[1], +m[2], +m[3] < 100 ? 2000 + +m[3] : +m[3]];
+  else return '';
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= daysIn(y, mo) ? fmt(y, mo, d) : '';
+}
 export function weekdayOf(dateStr) {
   const p = parseDate(dateStr);
   if (!p) return 1;
@@ -103,7 +112,7 @@ function cardPeriodSpend(state, card, rule, purchase, idx) {
   const target = periodOf(rule, card, purchase.date).key;
   let total = 0;
   for (const t of state.txns || []) {
-    if (!live(t) || t.cardId !== card.id) continue;
+    if (!live(t) || t.cardId !== card.id || !parseDate(t.date)) continue;
     if (periodOf(rule, card, t.date).key === target) total += Number(t.amount) || 0;
   }
   return total;
@@ -191,7 +200,7 @@ export function ledger(state) {
   const idx = indexState(state);
   const byTxn = new Map();
   const pools = new Map();
-  const txns = (state.txns || []).filter(live).sort(cmpTxn);
+  const txns = (state.txns || []).filter((t) => live(t) && parseDate(t.date)).sort(cmpTxn); // a purchase without a date earns nothing until it has one
   // card spend per rule-period, over the whole period (for minSpend)
   const totals = new Map();
   for (const t of txns) {
@@ -279,7 +288,7 @@ export function capStatus(state, date) {
         spendLeft: spendLeft == null ? null : round2(Math.max(0, spendLeft)),
         totalPool: totalPoolKey(rule), topRate: best ? best.rate : 0,
         ...minSpendState(state, card, rule, date, idx),
-        start: period.start, end: period.end, unknown: group.every((r) => !hasRate(r)),
+        start: period.start, end: period.end, noDay: rule.period === 'statement' && !(Number(card.statementDay) > 0), unknown: group.every((r) => !hasRate(r)),
       });
     }
     const cardRules = idx.rulesByCard.get(card.id) || [];
@@ -305,7 +314,7 @@ export function capStatus(state, date) {
         full, estimated: group.some((r) => r.estimated),
         spendLeft: full ? 0 : best && best.rate > 0 ? round2(Math.max(0, (cap - used) / best.rate)) : null,
         ...minSpendState(state, card, rule, date, idx),
-        start: period.start, end: period.end, unknown: group.every((r) => !hasRate(r)),
+        start: period.start, end: period.end, noDay: rule.period === 'statement' && !(Number(card.statementDay) > 0), unknown: group.every((r) => !hasRate(r)),
       });
       // a category can never earn more than what is left of the overall cap
       for (const c of out) {
@@ -321,12 +330,18 @@ export function capStatus(state, date) {
 
 // What one more purchase changes in this card's total reward.
 function unlockGain(state, card, purchase) {
-  const one = { cards: [card], rules: state.rules, adjusts: state.adjusts, txns: (state.txns || []).filter((t) => live(t) && t.cardId === card.id) };
+  const from = addDays(purchase.date, -62), to = addDays(purchase.date, 62); // no cap period is longer than this
+  const one = { cards: [card], rules: state.rules, adjusts: state.adjusts, txns: (state.txns || []).filter((t) => live(t) && t.cardId === card.id && t.date >= from && t.date <= to) };
   const sum = (s) => { let n = 0; for (const v of ledger(s).byTxn.values()) n += v.reward; return n; };
   return sum({ ...one, txns: [...one.txns, { ...purchase, id: '\uffff', cardId: card.id }] }) - sum(one);
 }
 
+// Without an amount the answer is a rate per RM100, so a one-off minimum-spend unlock is left out of it.
 export function recommend(state, { amount, category, channel, date }) {
+  const real = Number(amount) > 0;
+  // a cap period is at most 31 days, so nothing further away can change the answer
+  const lo = addDays(date, -31), hi = addDays(date, 31);
+  state = { ...state, txns: (state.txns || []).filter((t) => t.date >= lo && t.date <= hi) };
   const idx = indexState(state);
   const { pools } = ledger(state);
   const amt = Number(amount) > 0 ? Number(amount) : 100;
@@ -334,14 +349,18 @@ export function recommend(state, { amount, category, channel, date }) {
   const out = [];
   for (const card of idx.cards.values()) {
     if (!isActive(card)) continue;
-    const r = allocate(state, pools, card, purchase, { idx, addSelf: true });
+    const r = allocate(state, pools, card, purchase, { idx, addSelf: real }); // without an amount, a minimum counts only what is already spent
     // Reaching a minimum spend also pays on what was already bought this period. Count that gain for this purchase.
     let unlocked = 0;
-    if ((idx.rulesByCard.get(card.id) || []).some((x) => x.minSpend > 0)) {
-      unlocked = Math.max(0, unlockGain(state, card, purchase) - r.reward);
-      if (unlocked < 0.005) unlocked = 0;
+    if (real) {
+      const min = (idx.rulesByCard.get(card.id) || []).some((x) => x.minSpend > 0);
+      const later = (state.txns || []).some((t) => live(t) && t.cardId === card.id && t.date > date);
+      if (min || later) {
+        const gain = Math.max(0, unlockGain(state, card, purchase)); // the exact change, also for a back-dated purchase
+        if (min && gain - r.reward >= 0.005) unlocked = gain - r.reward;
+        r.reward = gain;
+      }
     }
-    r.reward += unlocked;
     out.push({
       card, unlocked: round2(unlocked), reward: round2(r.reward), raw: r.reward, estimated: r.estimated, unknown: r.unknown,
       splits: r.splits, blocked: r.blocked,
@@ -356,6 +375,7 @@ export function recommend(state, { amount, category, channel, date }) {
       return rule && rule.useFirst && sp.spend > EPS && sp.reward > EPS;
     });
     if (!uf.length) continue;
+    if (out.some((x) => x !== r && x.unlocked > 0 && x.raw > r.raw)) continue; // a bigger one-off gain wins
     const partial = uf.reduce((n, sp) => n + sp.spend, 0) < amt - EPS;
     if (partial && r.raw < maxRaw / 2) continue;
     r.usedFirst = rules.find((x) => x.id === uf[0].ruleId);

@@ -1,3 +1,4 @@
+import { cleanDate } from './engine.js';
 // Local working copy. IndexedDB in the browser, a memory backend for tests.
 export const STORES = ['cards', 'rules', 'txns', 'adjusts'];
 
@@ -48,6 +49,9 @@ export function newId() {
   return 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 }
 
+// Hand-typed sheet dates are put right on arrival; one that cannot be read becomes empty and is listed as needing a date.
+const fixRow = (store, r) => (store === 'txns' && 'date' in r ? { ...r, date: cleanDate(r.date), amount: Number(r.amount) || 0 } : r);
+
 export function createDB(backend, { now = () => Date.now() } = {}) {
   let last = 0;
   const tick = () => (last = Math.max(now(), last + 1));
@@ -57,6 +61,12 @@ export function createDB(backend, { now = () => Date.now() } = {}) {
     const run = chain.then(fn, fn);
     chain = run.catch(() => {});
     return run;
+  };
+  // Always newer than the row it replaces, even when the phone's clock runs behind the sheet's.
+  const stampFor = async (store, row) => {
+    const cur = row.id ? await backend.get(store, row.id) : null;
+    if (cur && cur.updatedAt > last) last = cur.updatedAt;
+    return tick();
   };
   const strip = ({ dirty, syncedAt, ...rest }) => rest; // eslint-disable-line no-unused-vars
 
@@ -68,25 +78,26 @@ export function createDB(backend, { now = () => Date.now() } = {}) {
     }),
     get: (store, id) => lock(() => backend.get(store, id)),
     save: (store, row) => lock(async () => {
-      const r = { deleted: false, ...row, id: row.id || newId(), updatedAt: tick(), dirty: true };
+      const r = { deleted: false, ...row, id: row.id || newId(), updatedAt: await stampFor(store, row), dirty: true };
       await backend.putMany(store, [r]);
       return strip2(r);
     }),
     saveMany: (store, rows) => lock(async () => {
-      const out = rows.map((row) => ({ deleted: false, ...row, id: row.id || newId(), updatedAt: tick(), dirty: true }));
+      const out = [];
+      for (const row of rows) out.push({ deleted: false, ...row, id: row.id || newId(), updatedAt: await stampFor(store, row), dirty: true });
       await backend.putMany(store, out);
       return out.map(strip2);
     }),
     remove: (store, id) => lock(async () => {
       const cur = await backend.get(store, id);
       if (!cur) return null;
-      const r = { ...cur, deleted: true, updatedAt: tick(), dirty: true };
+      const r = { ...cur, deleted: true, updatedAt: await stampFor(store, cur), dirty: true };
       await backend.putMany(store, [r]);
       return strip2(r);
     }),
     state: () => lock(async () => {
       const out = {};
-      for (const s of STORES) out[s] = (await backend.getAll(s)).map(strip2);
+      for (const s of STORES) out[s] = (await backend.getAll(s)).map((r) => fixRow(s, strip2(r)));
       return out;
     }),
     getMeta: (key, def = null) => lock(async () => {
@@ -127,7 +138,7 @@ export function createDB(backend, { now = () => Date.now() } = {}) {
           const cur = await backend.get(s, r.id);
           if (cur && cur.updatedAt >= r.updatedAt) continue;
           const { syncedAt, ...rest } = r; // eslint-disable-line no-unused-vars
-          put.push({ ...rest, deleted: !!r.deleted, dirty: false });
+          put.push(fixRow(s, { ...(cur || {}), ...rest, deleted: !!r.deleted, dirty: false })); // keep fields an older script does not know
           if (r.updatedAt > last) last = r.updatedAt;
         }
         if (put.length) await backend.putMany(s, put);
@@ -135,8 +146,9 @@ export function createDB(backend, { now = () => Date.now() } = {}) {
     }),
     replaceAll: (rows) => lock(async () => {
       for (const s of STORES) {
+        const old = new Map((await backend.getAll(s)).map((r) => [r.id, r]));
         await backend.clear(s);
-        const put = ((rows && rows[s]) || []).filter((r) => r && r.id).map((r) => { const { syncedAt, ...rest } = r; return { ...rest, deleted: !!r.deleted, dirty: false }; }); // eslint-disable-line no-unused-vars
+        const put = ((rows && rows[s]) || []).filter((r) => r && r.id).map((r) => { const { syncedAt, ...rest } = r; return fixRow(s, { ...(old.get(r.id) || {}), ...rest, deleted: !!r.deleted, dirty: false }); }); // eslint-disable-line no-unused-vars
         if (put.length) await backend.putMany(s, put);
       }
       await backend.putMany('meta', [{ id: 'since', value: 0 }]);
@@ -157,7 +169,7 @@ export function createDB(backend, { now = () => Date.now() } = {}) {
           if (!r || typeof r.id !== 'string' || !(r.updatedAt > 0)) continue;
           const cur = await backend.get(s, r.id);
           if (cur && cur.updatedAt >= r.updatedAt) continue;
-          put.push({ ...strip(r), deleted: !!r.deleted, dirty: true });
+          put.push(fixRow(s, { ...strip(r), deleted: !!r.deleted, dirty: true }));
           n++;
         }
         if (put.length) await backend.putMany(s, put);

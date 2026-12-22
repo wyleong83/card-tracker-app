@@ -230,10 +230,10 @@ function checkPanel(ctx, card) {
   const rows = statementChecks(ctx.state, card, ctx.today());
   if (!rows.length) return null;
   return h('section', { class: 'panel', 'aria-labelledby': 'chk-h', id: 'check-panel' }, h('h2', { id: 'chk-h' }, 'Statement check'),
-    h('p', { class: 'muted' }, 'Enter the rebate the bank really paid. The app compares it and can correct an estimated rate.'),
+    h('p', { class: 'muted' }, 'Enter the rebate the bank really paid. The app compares it and can correct an estimated rate. A new rate also changes the figures of past months.'),
     h('ul', { class: 'list' }, rows.map((c) => h('li', { class: 'row' },
       h('span', { class: 'grow' }, h('strong', { text: `Statement ${fmtDate(c.end)}` }),
-        h('span', { class: 'muted small', text: c.actual == null ? `Expected ${fmtRM(c.expected)}` : `Expected ${fmtRM(c.expected)}, bank paid ${fmtRM(c.actual)} (${Math.abs(c.diff) < 0.05 ? 'matches' : `${fmtRM(Math.abs(c.diff))} ${c.diff > 0 ? 'more' : 'less'}`})` }),
+        h('span', { class: 'muted small', text: c.actual == null ? `Expected ${fmtRM(c.expected)}${c.byHand ? ` (with ${fmtRM(c.byHand)} entered by hand)` : ''}` : `Expected ${fmtRM(c.expected)}, bank paid ${fmtRM(c.actual)} (${Math.abs(c.diff) < 0.05 ? 'matches' : `${fmtRM(Math.abs(c.diff))} ${c.diff > 0 ? 'more' : 'less'}`})` }),
         c.suggest ? button(`Set "${c.suggest.rule.name}" to ${pct(c.suggest.rate)}`, { class: 'small', 'data-suggest': c.end, onclick: async () => {
           const old = ctx.state.rules.find((r) => r.id === c.suggest.rule.id);
           await ctx.save('rules', { ...old, rate: c.suggest.rate });
@@ -308,6 +308,7 @@ function detail(ctx, card) {
   if (pools.length) {
     el.append(h('section', { class: 'panel', 'aria-labelledby': 'use-h' }, h('h2', { id: 'use-h' }, 'Usage this period'),
       h('p', { class: 'muted' }, 'Tell the app what you used before you started logging, or mark a cap full.'),
+      !(Number(card.statementDay) > 0) && pools.some((p) => p.rule.period === 'statement') ? h('p', { class: 'note', id: 'no-day' }, 'The statement day is not set, so these caps are counted from the 1st of the month. Set it in Edit card.') : null,
       h('ul', { class: 'list' }, pools.map((p) => {
         const adj = ctx.state.adjusts.find((a) => a.id === p.id && !a.deleted);
         const L = ctx.ledger.pools.get(p.id) || { spend: 0, reward: 0 };

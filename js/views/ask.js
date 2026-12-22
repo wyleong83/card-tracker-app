@@ -8,6 +8,7 @@ import { button, pill, input } from '../ui.js';
 export const title = 'Ask';
 export const volatile = true;
 const msgs = [];
+let repaint = () => {}; // always the conversation now on screen, so a late reply lands there
 let busy = false;
 
 const SUGGEST = ['RM300 shoes on Shopee tomorrow', 'When are my statements and bills due?', 'Where should I spend this month?', 'How much cap is left?', 'What rebate did I miss?', 'What are the perks and annual fees of my cards?', 'Research the best cashback card in Malaysia'];
@@ -47,6 +48,8 @@ export function render(ctx) {
   };
   const field = input({ id: 'ask-input', placeholder: 'e.g. RM250 groceries on Saturday', 'aria-label': 'Your question', enterkeyhint: 'send', autocapitalize: 'sentences' });
 
+  repaint = paint;
+
   async function send(text, gemini = false) {
     text = String(text || '').trim();
     if (!text || busy) return;
@@ -56,14 +59,18 @@ export function render(ctx) {
       msgs.push({ role: 'user', text });
       // Settled on the phone when it can be: instant, works offline, and leaves the free Gemini quota alone.
       const fact = localFacts(ctx.state, text, today);
-      if (fact) { msgs.push({ role: 'bot', kind: 'text', label: 'From your phone', text: fact.text, more: text }); paint(); return; }
+      if (fact) { msgs.push({ role: 'bot', kind: 'text', label: 'From your phone', text: fact.text, more: text }); repaint(); return; }
       const guess = parseQuestion(text, today);
       if (isPlainPick(text, guess) && ctx.live.cards.some((c) => c.status === 'active')) {
-        msgs.push({ role: 'bot', kind: 'verdict', verdict: answerFor(ctx.state, guess), label: 'From your rules', more: text }); paint(); return;
+        msgs.push({ role: 'bot', kind: 'verdict', verdict: answerFor(ctx.state, guess), label: 'From your rules', more: text }); repaint(); return;
       }
     }
-    busy = true; paint();
+    busy = true; repaint();
     const local = (note) => {
+      if (!isPlainPick(text, parseQuestion(text, today))) {
+        msgs.push({ role: 'bot', kind: 'text', label: 'Offline answer', text: `${note ? note + ' ' : ''}This question needs Gemini. On the phone I can tell you which card to use, your caps, due dates, fees, and what you spent this month or last month.` });
+        return;
+      }
       const v = answerLocal(ctx.state, text, today);
       msgs.push({ role: 'bot', kind: 'verdict', verdict: v, label: 'Offline answer' });
       if (note) msgs.push({ role: 'bot', kind: 'text', text: note });
@@ -78,24 +85,24 @@ export function render(ctx) {
           if (p.scope === 'records') {
             const a = await ctx.sync.ask('records', text, buildRecordsContext(ctx.state, today));
             msgs.push({ role: 'bot', kind: 'text', label: a.provider === 'claude' ? 'Claude Haiku' : 'Gemini', text: a.text });
-            busy = false; paint(); return;
+            busy = false; repaint(); return;
           }
           if (p.scope === 'research') {
             // Only card names and banks leave the phone for a web search. No purchases, no amounts.
             const a = await ctx.sync.ask('research', text, buildResearchContext(ctx.state, today));
             msgs.push({ role: 'bot', kind: 'text', label: `${a.provider === 'claude' ? 'Claude Haiku' : 'Gemini'}${a.general ? ', not live' : ' web search'}`, text: a.text, sources: a.sources || [] });
-            busy = false; paint(); return;
+            busy = false; repaint(); return;
           }
-          if (p.scope === 'other') { msgs.push({ role: 'bot', kind: 'text', label: 'Gemini', text: p.refusal }); busy = false; paint(); return; }
+          if (p.scope === 'other') { msgs.push({ role: 'bot', kind: 'text', label: 'Gemini', text: p.refusal }); busy = false; repaint(); return; }
           parsed = { amount: p.amount, category: p.category, channel: p.channel, date: p.date };
         } catch (e) {
           if (scope === 'research' || scope === 'records') msgs.push({ role: 'bot', kind: 'text', error: true, label: 'AI unavailable', text: `${e.message} This question needs an AI answer, so there is no offline one. Add a Claude backup key under Card app > Set Claude key (backup) to keep answering when Gemini is busy.` });
           else local(`Gemini was not available: ${e.message}`);
-          busy = false; paint(); return;
+          busy = false; repaint(); return;
         }
         const v = answerFor(ctx.state, parsed);
         msgs.push({ role: 'bot', kind: 'verdict', verdict: v, label: 'From your rules' });
-        paint();
+        repaint();
         try {
           const a = await ctx.sync.ask('answer', text, buildContext(ctx.state, parsed, today));
           msgs.push({ role: 'bot', kind: 'text', label: 'Gemini', text: a.text });
@@ -106,7 +113,7 @@ export function render(ctx) {
     } catch (e) {
       msgs.push({ role: 'bot', kind: 'text', error: true, label: 'Error', text: e.message || 'Something went wrong.' });
     }
-    busy = false; paint();
+    busy = false; repaint();
   }
 
   const form = h('form', { class: 'ask-form', onsubmit: (e) => { e.preventDefault(); send(field.value); } },

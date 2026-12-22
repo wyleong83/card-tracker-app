@@ -248,3 +248,7 @@ dl.facts dd { margin: 0; }
 .missed > summary::-webkit-details-marker { display: none; }
 .missed > summary::after { content: "›"; font-size: 1.3rem; transition: transform .2s; }
 .missed[open] > summary::after { transform: rotate(90deg); }
+
+.alert-row { display: flex; align-items: center; gap: 8px; }
+.alert-row .row { flex: 1; min-width: 0; }
+.row .grow { overflow-wrap: anywhere; min-width: 0; }

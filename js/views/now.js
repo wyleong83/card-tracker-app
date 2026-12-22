@@ -7,7 +7,15 @@ import { alerts, bestToday, missed } from '../insights.js';
 import { editTxn } from './log.js';
 
 export const title = 'Now';
-const st = { category: 'Groceries', amount: '', channel: 'store', date: '' };
+const st = { category: 'Groceries', amount: '', channel: 'store', date: '', on: '' };
+// Slow sums are kept until the saved data or the day changes.
+const memo = new WeakMap();
+function kept(ctx, key, fn) {
+  let m = memo.get(ctx.state);
+  if (!m) memo.set(ctx.state, m = new Map());
+  if (!m.has(key)) m.set(key, fn());
+  return m.get(key);
+}
 
 export function isStandalone() {
   return window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
@@ -73,21 +81,22 @@ export function renderAnswer(ctx, target, query) {
   for (const r of recs) {
     for (const b of r.blocked.filter((x) => x.why === 'full')) {
       const cap = caps.find((c) => c.card.id === r.card.id && (c.pool === poolKey(b.rule) || (c.total && c.pool === totalPoolKey(b.rule))) && c.full);
-      skip.push({ card: r.card.name, rule: b.rule.name, end: cap ? cap.end : '' });
+      skip.push({ card: r.card.name, rule: b.rule.name, end: cap ? cap.end : '', noDay: !!(cap && cap.noDay) });
     }
   }
   if (skip.length) {
     target.append(h('div', { class: 'skip', id: 'skip-list' }, h('h3', {}, 'Full, skip'),
       h('ul', { class: 'list' }, skip.map((s) => h('li', { class: 'row' },
         h('span', { class: 'grow' }, h('strong', { text: s.card }), h('span', { class: 'muted', text: ` · ${s.rule}` })),
-        h('span', { class: 'muted', text: s.end ? `back ${fmtDate(addDays(s.end, 1))}` : 'full' }))))));
+        h('span', { class: 'muted', text: s.noDay ? 'reset date unknown' : s.end ? `back ${fmtDate(addDays(s.end, 1))}` : 'full' }))))));
   }
   void ruleMatches;
 }
 
 export function render(ctx) {
   const today = ctx.today();
-  if (!st.date) st.date = today;
+  // A picked date is kept for the day it was picked. The next day starts at today again.
+  if (st.on !== today) { st.date = ''; st.on = today; }
   const el = h('div', { class: 'stack page' });
   const live = ctx.live;
   if (!ctx.meta.firstRunDone && !live.cards.length && !ctx.configured()) el.append(firstRun(ctx));
@@ -97,7 +106,7 @@ export function render(ctx) {
 
   const amount = input({ id: 'now-amount', inputmode: 'decimal', placeholder: 'Any amount', value: st.amount, 'aria-label': 'Amount in ringgit',
     oninput: (e) => { st.amount = e.target.value; update(); } });
-  const date = input({ id: 'now-date', type: 'date', value: st.date, oninput: (e) => { st.date = e.target.value || today; update(); } });
+  const date = input({ id: 'now-date', type: 'date', value: st.date || today, oninput: (e) => { st.date = e.target.value === today ? '' : e.target.value; update(); } });
   const cat = chips('Category', CATEGORIES, st.category, (v) => { st.category = v; update(); });
   const chan = segmented('How you pay', [['store', 'In store'], ['online', 'Online'], ['auto', 'Auto-debit']], st.channel, (v) => { st.channel = v; update(); });
 
@@ -109,14 +118,18 @@ export function render(ctx) {
     answer));
   update();
 
-  const notes = alerts(ctx.state, today);
+  const notes = kept(ctx, `a${today}`, () => alerts(ctx.state, today));
   if (notes.length) {
     el.append(h('section', { class: 'panel', 'aria-labelledby': 'a-h', id: 'alerts' }, h('h2', { id: 'a-h' }, 'Needs attention'),
-      h('ul', { class: 'list' }, notes.slice(0, 5).map((n) => h('li', {}, h('a', { class: `row tap alert ${n.level}`, href: `#/cards/${encodeURIComponent(n.cardId)}`, 'data-kind': n.kind },
-        h('span', { class: 'grow' }, h('strong', { text: n.title }), h('span', { class: 'muted small', text: n.text })), h('span', { class: 'muted', 'aria-hidden': 'true' }, '›')))))));
+      h('ul', { class: 'list' }, notes.slice(0, 5).map((n) => h('li', { class: 'alert-row' }, h('a', { class: `row tap alert ${n.level}`, href: n.cardId ? `#/cards/${encodeURIComponent(n.cardId)}` : '#/log', 'data-kind': n.kind },
+        h('span', { class: 'grow' }, h('strong', { text: n.title }), h('span', { class: 'muted small', text: n.text })), h('span', { class: 'muted', 'aria-hidden': 'true' }, '›')),
+        n.id ? button('Done', { class: 'small', 'aria-label': `Done: ${n.title}`, 'data-done': n.kind, onclick: async () => {
+          await ctx.save('adjusts', { id: n.id, used: 0, full: false });
+          ctx.toast('Reminder cleared.', { label: 'Undo', onAction: () => ctx.remove('adjusts', n.id) });
+        } }) : null)))));
   }
 
-  const best = bestToday(ctx.state, today);
+  const best = kept(ctx, `b${today}`, () => bestToday(ctx.state, today));
   if (best.length) {
     el.append(h('section', { class: 'panel', 'aria-labelledby': 'b-h', id: 'best-today' }, h('h2', { id: 'b-h' }, 'Best card today'),
       h('ul', { class: 'list' }, best.map((g) => h('li', { class: 'row' },
@@ -148,13 +161,15 @@ export function render(ctx) {
 
 // What the month would have earned with the best card each time.
 function missedBlock(ctx, month) {
-  const m = missed(ctx.state, month);
+  const m = kept(ctx, `m${month}`, () => missed(ctx.state, month));
   if (m.total < 0.01) return null;
   return h('details', { class: 'missed', id: 'missed' },
     h('summary', {}, `Could have earned ${fmtRM(m.total)} more${m.estimated ? ' (estimate)' : ''}`),
     h('ul', { class: 'list' }, m.items.slice(0, 8).map((x) => h('li', {}, h('button', { type: 'button', class: 'row tap', onclick: () => editTxn(ctx, x.txn) },
       h('span', { class: 'grow' }, h('strong', { text: x.txn.merchant || x.txn.category }), h('span', { class: 'muted small', text: `${fmtDate(x.txn.date)}, ${fmtRM(x.txn.amount)}. Better on ${x.card.name}` })),
-      h('span', { class: 'num', text: `+${fmtRM(x.gain)}` }))))));
+      h('span', { class: 'num', text: `+${fmtRM(x.gain)}` })))),
+      m.items.length > 8 ? h('li', { class: 'row' }, h('span', { class: 'grow muted small', text: `${m.items.length - 8} more` }), h('span', { class: 'num', text: `+${fmtRM(m.items.slice(8).reduce((n, x) => n + x.gain, 0))}` })) : null,
+      Math.abs(m.offset) >= 0.01 ? h('li', { class: 'row' }, h('span', { class: 'grow muted small', text: m.offset < 0 ? 'Other purchases, as caps would fill sooner' : 'Other purchases, from freed caps or a minimum spend reached' }), h('span', { class: 'num', text: (m.offset > 0 ? '+' : '') + fmtRM(m.offset) })) : null));
 }
 
 // One heading per card when it has several capped rules, so the same card name is not repeated.

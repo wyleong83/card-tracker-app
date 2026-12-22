@@ -12,7 +12,7 @@ export function answerLocal(state, question, today) {
 export function answerFor(state, parsed) {
   const perHundred = !(parsed.amount > 0);
   const amount = perHundred ? 100 : parsed.amount;
-  const ranking = recommend(state, { amount, category: parsed.category, channel: parsed.channel, date: parsed.date });
+  const ranking = recommend(state, { amount: perHundred ? null : amount, category: parsed.category, channel: parsed.channel, date: parsed.date });
   const caps = capStatus(state, parsed.date);
   const skip = ranking
     .filter((r) => r.blocked.some((b) => b.why === 'full'))
@@ -26,7 +26,7 @@ export function answerFor(state, parsed) {
   }
   const basis = perHundred ? 'per RM100' : `on ${fmtRM(amount)}`;
   const detail = best
-    ? `Earns ${fmtRM(best.reward)} ${basis}${best.estimated ? ' (estimate)' : ''}.`
+    ? `Earns ${fmtRM(best.reward)} ${basis}${best.estimated ? ' (estimate)' : ''}.${best.unlocked > 0 ? ` That includes ${fmtRM(best.unlocked)} it unlocks on earlier purchases by reaching the minimum spend.` : ''}`
     : '';
   const reason = best && best.usedFirst ? usedFirstReason(best.usedFirst) : '';
   return { parsed, perHundred, amount, ranking, caps, skip, best, headline, detail, reason };

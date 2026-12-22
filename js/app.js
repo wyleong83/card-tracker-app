@@ -14,6 +14,18 @@ import * as settings from './views/settings.js';
 const VIEWS = { now, log, scan, cards, ask, settings };
 const TABS = [['now', 'Now'], ['log', 'Log'], ['scan', 'Scan'], ['cards', 'Cards'], ['ask', 'Ask']];
 
+// Repaint after a background sync, but never under a finger, an open sheet or a field being typed in.
+let pressed = false, waiting = 0;
+for (const e of ['pointerdown', 'pointerup', 'pointercancel']) window.addEventListener(e, () => { pressed = e === 'pointerdown'; }, true);
+function renderWhenIdle(ctx) {
+  clearTimeout(waiting);
+  if (VIEWS[ctx.route].volatile) return;
+  const a = document.activeElement;
+  const typing = a && a.closest && a.closest('#view') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
+  if (typing || pressed || document.querySelector('dialog[open]')) { waiting = setTimeout(() => renderWhenIdle(ctx), 300); return; }
+  ctx.render();
+}
+
 async function boot() {
   const root = document.getElementById('app');
   let backend, memoryOnly = false;
@@ -52,7 +64,7 @@ async function boot() {
     },
     async refresh() { await this.load(); this.render(); },
     // background changes (sync finishing) must not wipe a form the user is typing in
-    async refreshSoft() { await this.load(); if (VIEWS[this.route].volatile) paintStatus(this); else this.render(); },
+    async refreshSoft() { await this.load(); paintStatus(this); renderWhenIdle(this); },
     async save(store, row) { const r = await db.save(store, row); await this.refresh(); this.requestSync(); return r; },
     async saveMany(store, rows) { const r = await db.saveMany(store, rows); await this.refresh(); this.requestSync(); return r; },
     async remove(store, id) { const r = await db.remove(store, id); await this.refresh(); this.requestSync(); return r; },
@@ -139,9 +151,15 @@ function render(ctx) {
   const view = shell.querySelector('#view');
   const keepScroll = current.route === ctx.route ? view.scrollTop : 0;
   if (current.handle && current.handle.destroy) current.handle.destroy();
-  const out = mod.render(ctx);
+  const open = current.route === ctx.route ? [...view.querySelectorAll('details[open][id]')].map((d) => d.id) : [];
+  let out;
+  try { out = mod.render(ctx); } catch (e) { // one bad record must never lock you out of the other tabs
+    console.error(e);
+    out = { el: h('div', { class: 'stack page' }, h('section', { class: 'panel', role: 'alert' }, h('h2', {}, 'This page could not be shown'), h('p', { text: String((e && e.message) || e) }), h('p', { class: 'muted' }, 'Your data is safe. The other tabs still work.'))) };
+  }
   clear(view);
   view.append(out.el);
+  for (const id of open) { const d = document.getElementById(id); if (d) d.open = true; }
   current = { route: ctx.route, handle: out };
   view.scrollTop = keepScroll;
   shell.querySelector('#page-title').textContent = out.title || mod.title || '';
