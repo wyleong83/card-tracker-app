@@ -1,6 +1,6 @@
 // Advice worked out on the phone: reminders, what a better card choice would have earned, and checking the
 // bank's real rebate against the app's estimate. Pure functions, no DOM, no network.
-import { addDays, capStatus, ledger, periodOf, poolKey, totalPoolKey, recommend, round2, ruleMatches, fmtRM } from './engine.js';
+import { minimumAmount, addDays, capStatus, ledger, periodOf, poolKey, totalPoolKey, recommend, round2, ruleMatches, fmtRM } from './engine.js';
 import { cardOverview, daysBetween, bestByCategory } from './overview.js';
 
 const live = (r) => r && !r.deleted;
@@ -104,7 +104,7 @@ export function minimumPlan(state, card, today) {
   const cyc = periodOf({ period: 'statement' }, card, addDays(periodOf({ period: 'statement' }, card, today).start, -1));
   const act = new Set(activeCards(state).map((c) => c.id));
   const month = (state.txns || []).filter((t) => live(t) && act.has(t.cardId) && t.date >= cyc.start && t.date <= cyc.end).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1));
-  if (month.reduce((n, t) => n + Number(t.amount || 0), 0) < need) return null;
+  if (month.reduce((n, t) => n + minimumAmount(t), 0) < need) return null;
   const base = { ...state, adjusts: [] };
   const run = (forced) => {
     const s = { ...base, txns: [] };
@@ -115,7 +115,7 @@ export function minimumPlan(state, card, today) {
   // purchases its high rate covers first, then the others in order until the minimum is met
   const covered = month.filter((t) => mins.some((r) => ruleMatches(r, t))), rest = month.filter((t) => !covered.includes(t));
   const some = new Set(); let sum = 0;
-  for (const t of [...covered, ...rest]) { if (sum >= need) break; some.add(t.id); sum += Number(t.amount) || 0; }
+  for (const t of [...covered, ...rest]) { if (sum >= need) break; if (!minimumAmount(t)) continue; some.add(t.id); sum += minimumAmount(t); }
   const usual = run(new Set());
   const focus = Math.max(run(some), run(new Set(month.map((t) => t.id))));
   return { need, start: cyc.start, end: cyc.end, usual: round2(usual), focus: round2(focus), gain: round2(focus - usual) };
@@ -139,8 +139,8 @@ export function alerts(state, today) {
   const month = (state.txns || []).filter((t) => live(t) && act.has(t.cardId) && t.date > addDays(today, -30) && t.date <= today).reduce((n, t) => n + Number(t.amount || 0), 0);
   for (const card of (state.cards || []).filter((c) => live(c) && c.status !== 'archived')) {
     const o = cardOverview(state, card, today, byTxn);
-    if (o.dueDaySet && o.daysToDueForLastStatement != null && o.daysToDueForLastStatement >= 0 && o.daysToDueForLastStatement <= 7 && o.lastStatementSpendRM > 0) {
-      add(o.daysToDueForLastStatement <= 3 ? 'high' : 'mid', 'due', card, o.dueDateForLastStatement, `${card.name}: pay ${inDays(o.daysToDueForLastStatement)}`, `${fmtRM(o.lastStatementSpendRM)} recorded on the last statement. Check the bank's full amount.`);
+    if (o.dueDaySet && o.daysToDueForLastStatement != null && o.daysToDueForLastStatement >= 0 && o.daysToDueForLastStatement <= 7 && (act.has(card.id) || o.lastStatementSpendRM > 0)) {
+      add(o.daysToDueForLastStatement <= 3 ? 'high' : 'mid', 'due', card, o.dueDateForLastStatement, `${card.name}: pay ${inDays(o.daysToDueForLastStatement)}`, o.lastStatementSpendRM > 0 ? `${fmtRM(o.lastStatementSpendRM)} recorded on the last statement. Check the bank's full amount.` : 'The app has no purchases for that statement. Check the bank for the amount, or tap Done if nothing is owed.');
     }
     if (o.annualFeeRM > 0 && o.daysToAnnualFee != null && o.daysToAnnualFee <= 30) {
       add('mid', 'fee', card, o.annualFeeDate, `${card.name}: annual fee ${inDays(o.daysToAnnualFee)}`, `${fmtRM(o.annualFeeRM)}. ${o.annualFeeWaiver || 'Ask the bank for a waiver before then.'}`);

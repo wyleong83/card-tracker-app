@@ -51,7 +51,7 @@ const WHY = / (why|kenapa|mengapa|how come|how do|how does) /;
 const MONTH_WORDS = [['jan', 'january', 'januari'], ['feb', 'february', 'februari'], ['mar', 'march', 'mac'], ['apr', 'april'], ['may', 'mei'], ['jun', 'june'], ['jul', 'july', 'julai'], ['aug', 'august', 'ogos'], ['sep', 'sept', 'september'], ['oct', 'october', 'okt', 'oktober'], ['nov', 'november'], ['dec', 'december', 'dis', 'disember']];
 
 // Words that plainly name a kind of spend, unlike a brand or "holiday".
-const GENERAL = / (petrol|fuel|minyak|groceries|grocery|barang dapur|dining|food|makan|restaurants?|shopping|online shopping|pharmacy|farmasi|e wallet|top up|reload|mobile bill|phone bill|utility bill|utilities|insurance|insurans|subscription|subscriptions|travel|overseas|government) /;
+const GENERAL = / (petrol|fuel|minyak|groceries|grocery|barang dapur|dining|food|makan|restaurants?|shopping|online shopping|pharmacy|farmasi|e wallet|top up|reload|mobile bill|phone bill|utility bill|utilities|insurance|insurans|subscription|subscriptions|travel|grab|overseas|government) /;
 
 // The time a question is about: { from, to, label }, or null when it names a time this cannot work out exactly.
 export function timeOf(q, today) {

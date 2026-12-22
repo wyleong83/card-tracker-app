@@ -76,7 +76,7 @@ export function cardOverview(state, card, today, byTxn) {
 export function bestByCategory(state, today) {
   const out = [];
   for (const category of CATEGORIES) {
-    const channel = category === 'Online shopping' || category === 'E-wallet top-up' ? 'online' : 'store';
+    const channel = ['Online shopping', 'E-wallet top-up', 'Grab'].includes(category) ? 'online' : 'store';
     const ranking = recommend(state, { category, channel, date: today }).filter((r) => r.reward > 0);
     if (!ranking.length) continue;
     out.push({

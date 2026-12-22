@@ -2,8 +2,11 @@
 export const CATEGORIES = [
   'Petrol', 'Groceries', 'Dining', 'Shopping', 'Pharmacy', 'Online shopping',
   'E-wallet top-up', 'Mobile bill', 'Utility bill', 'Insurance', 'Subscription',
-  'Travel', 'Overseas', 'Government', 'Other',
+  'Travel', 'Grab', 'Overseas', 'Government', 'Other',
 ];
+// Banks leave these out of a minimum spend, so they never help to reach one.
+const NOT_MINIMUM = ['Government', 'Utility bill'];
+export const minimumAmount = (t) => (NOT_MINIMUM.includes(t.category) ? 0 : Number(t.amount) || 0);
 export const CHANNELS = ['store', 'online', 'auto'];
 const EPS = 1e-6;
 
@@ -113,7 +116,7 @@ function cardPeriodSpend(state, card, rule, purchase, idx) {
   let total = 0;
   for (const t of state.txns || []) {
     if (!live(t) || t.cardId !== card.id || !parseDate(t.date)) continue;
-    if (periodOf(rule, card, t.date).key === target) total += Number(t.amount) || 0;
+    if (periodOf(rule, card, t.date).key === target) total += minimumAmount(t);
   }
   return total;
 }
@@ -137,7 +140,7 @@ export function allocate(state, pools, card, purchase, opts = {}) {
     if (rule.minSpend != null) {
       const total = opts.periodTotals
         ? opts.periodTotals(rule, period)
-        : cardPeriodSpend(state, card, rule, purchase, idx) + (opts.addSelf === false ? 0 : Number(purchase.amount) || 0);
+        : cardPeriodSpend(state, card, rule, purchase, idx) + (opts.addSelf === false ? 0 : minimumAmount(purchase));
       if (total + EPS < rule.minSpend) {
         blocked.push({ rule, why: 'minSpend', toGo: round2(rule.minSpend - total) });
         continue;
@@ -209,7 +212,7 @@ export function ledger(state) {
     for (const rule of idx.rulesByCard.get(card.id) || []) {
       if (rule.minSpend == null) continue;
       const k = `${rule.id}|${periodOf(rule, card, t.date).key}`;
-      totals.set(k, (totals.get(k) || 0) + (Number(t.amount) || 0));
+      totals.set(k, (totals.get(k) || 0) + minimumAmount(t));
     }
   }
   for (const t of txns) {

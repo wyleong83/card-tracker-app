@@ -413,12 +413,13 @@ const KEYWORDS = [
   ['Pharmacy', ['guardian', 'watsons', 'caring pharmacy', 'caring', 'big pharmacy', 'farmasi', 'pharmacy', 'apotek']],
   ['Groceries', ['lotus', 'aeon', 'giant', 'jaya grocer', 'village grocer', 'econsave', 'mydin', 'nsk', '99 speedmart', 'speedmart', 'tesco', 'kk mart', 'cold storage', '7-eleven', 'supermarket', 'hypermarket', 'hyper', 'grocer']],
   ['Online shopping', ['shopee', 'lazada', 'temu', 'zalora', 'amazon', 'aliexpress', 'taobao', 'shein', 'tiktok shop']],
-  ['E-wallet top-up', ['touch n go', "touch 'n go", 'tng', 'boost', 'grabpay', 'grab', 'top up', 'topup', 'reload']],
+  ['E-wallet top-up', ['touch n go', "touch 'n go", 'tng', 'boost', 'grabpay', 'top up', 'topup', 'reload']],
   ['Mobile bill', ['maxis', 'celcomdigi', 'celcom', 'digi', 'u mobile', 'umobile', 'unifi', 'time dotcom', 'time internet', 'time fibre', 'hotlink', 'yes 4g']],
   ['Utility bill', ['tnb', 'tenaga', 'pba', 'air selangor', 'syabas', 'indah water', 'sesb', 'saj ']],
   ['Travel', ['trip.com', 'airasia', 'air asia', 'agoda', 'malaysia airlines', 'firefly', 'booking.com', 'traveloka', 'klook', 'hotel', 'resort', 'ktmb']],
   ['Insurance', ['insurance', 'insurans', 'takaful', 'allianz', 'prudential', 'great eastern', 'etiqa', 'zurich']],
   ['Subscription', ['netflix', 'spotify', 'icloud', 'apple.com/bill', 'youtube premium', 'disney', 'chatgpt', 'openai', 'subscription']],
+  ['Grab', ['grab', 'grabfood', 'grabmart', 'grabcar', 'grab.com']],
   ['Government', ['jpj', 'lhdn', 'kerajaan', 'imigresen', 'road tax', 'saman', 'pdrm']],
   ['Dining', ['restoran', 'restaurant', 'kopitiam', 'cafe', 'café', 'mcdonald', 'kfc', 'starbucks', 'pizza hut', 'domino', 'burger king', 'subway', 'old town', 'secret recipe', 'sushi', 'nasi', 'mamak', 'bistro', 'bakery', 'coffee', 'zus', 'tealive', 'chatime', 'dunkin', 'texas chicken', 'marrybrown', 'warung', 'kedai makan']],
   ['Shopping', ['uniqlo', 'h&m', 'zara', 'mr diy', 'mr.diy', 'ikea', 'popular bookstore', 'harvey norman', 'senheng', 'courts', 'padini', 'sports direct', 'parkson', 'mall']],
@@ -679,6 +680,7 @@ const DAYS = [
 const CATEGORY_WORDS = [
     ['Online shopping', /\b(shopee|lazada|temu|zalora|amazon|aliexpress|taobao|shein|tiktok shop|online shopping|beli online)\b/],
     ['E-wallet top-up', /\b(top\s?-?up|reload|tng|touch\s?n?'?\s?go|boost|grabpay|e-?wallet)\b/],
+    ['Grab', /\b(grab|grabfood|grabmart|grabcar|grab ?express)\b/],
     ['Petrol', /\b(petrol|fuel|minyak|isi minyak|gas station|petronas|shell|petron|bhp|caltex|setel|ron\s?9[57])\b/],
     ['Groceries', /\b(grocer(?:y|ies)|barang dapur|supermarket|pasar|tesco|lotus'?s?|aeon|giant|mydin|econsave|jaya grocer|village grocer|speedmart|nsk)\b/],
     ['Pharmacy', /\b(pharmacy|farmasi|ubat|medicine|watsons|guardian|caring|vitamins?)\b/],
@@ -719,7 +721,7 @@ export function parseQuestion(text, today) {
   let channel = 'store';
   if (/\b(auto-?\s?debit|standing instruction|giro|recurring|direct debit)\b/.test(lower)) channel = 'auto';
   else if (/\b(online|internet|website|app|shopee|lazada|temu|zalora|amazon|aliexpress|taobao|shein|tiktok|e-?commerce)\b/.test(lower)) channel = 'online';
-  else if (category === 'E-wallet top-up' || category === 'Online shopping') channel = 'online';
+  else if (category === 'E-wallet top-up' || category === 'Online shopping' || category === 'Grab') channel = 'online';
   if (category === 'Other' && channel === 'online') category = 'Online shopping';
   else if (channel === 'online' && /\b(shoes?|kasut|clothes|baju|bag|beg|fashion|gadget|laptop|phone|watch|electronics?)\b/.test(lower) && category === 'Shopping') category = 'Online shopping';
 

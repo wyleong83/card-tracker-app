@@ -129,7 +129,7 @@ export function ruleSheet(ctx, card, existing) {
       field('Days', days),
       h('div', { class: 'grid2' }, field('Earn rate (% of spend)', rate, { hint: 'Leave empty if you do not know yet. It then counts as unknown.' }), field('Reward type', kind)),
       h('div', { class: 'grid2' }, field('Cap on reward (RM)', capR), field('Cap on spend (RM)', capS)),
-      field('Minimum spend to earn (RM)', minS, { hint: 'Spend needed on this card in the cap period before this rule pays.' }),
+      field('Minimum spend to earn (RM)', minS, { hint: 'Spend needed on this card in the cap period before this rule pays. Government and utility bills are not counted, as banks usually leave them out.' }),
       field('Shared cap name', grp, { hint: 'Rules with the same name on this card share one cap.' }),
       h('fieldset', { class: 'field' }, h('legend', { class: 'lbl' }, 'Overall cap across categories'),
         h('p', { class: 'muted' }, 'For cards with one total rebate limit and a smaller limit per category. Put the per-category limit above, then give every category rule the same overall name here.'),
