@@ -3,7 +3,7 @@ import { recommend, capStatus, fmtRM, round2, addDays, usedFirstReason } from '.
 import { mergeReceipts, maskDigits } from '../parse.js';
 import { readReceiptPasses } from '../ocr.js';
 import { parseDetailReceipts, itemsToText } from '../items.js';
-import { txnForm } from '../txnform.js';
+import { txnForm, cardLabel } from '../txnform.js';
 import { button, field, select, empty, sheet } from '../ui.js';
 
 export const title = 'Scan';
@@ -239,7 +239,7 @@ function confirm(ctx, rerender) {
   // digits found that match no card
   if (p.last4 && !p.cardId) {
     const cards = ctx.live.cards.filter((c) => c.status !== 'archived');
-    const pickCard = select([['', 'Choose a card'], ...cards.map((c) => [c.id, c.name])], '', { id: 'l4-card' });
+    const pickCard = select([['', 'Choose a card'], ...cards.map((c) => [c.id, cardLabel(c)])], '', { id: 'l4-card' });
     out.append(h('div', { class: 'panel inset', id: 'l4-panel' },
       h('p', {}, `The receipt shows a card ending ${p.last4}. It is not saved on any card yet.`),
       field('Save it to', pickCard),

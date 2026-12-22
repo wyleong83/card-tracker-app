@@ -4,6 +4,9 @@ import { field, input, select, segmented, parseMoney } from './ui.js';
 import { scrub } from './safe.js';
 import { normaliseItemsText, parseItemLines, itemsSum } from './items.js';
 
+// The card name with the last four digits beside it, so two cards of one bank are easy to tell apart.
+export const cardLabel = (c) => { const l4 = (c.last4 || []).filter(Boolean); return l4.length ? `${c.name} \u00b7\u00b7\u00b7\u00b7${l4.join(', ')}` : c.name; };
+
 const CHANNELS = [['store', 'In store'], ['online', 'Online'], ['auto', 'Auto-debit']];
 
 // Shared by Scan (confirm) and Log (edit). `check` marks fields the reader was unsure about.
@@ -12,7 +15,7 @@ export function txnForm(ctx, v, { check = {}, idPrefix = 'tf' } = {}) {
   const merchant = input({ id: `${idPrefix}-merchant`, value: v.merchant || '', autocapitalize: 'words', placeholder: 'Shop name' });
   const amount = input({ id: `${idPrefix}-amount`, inputmode: 'decimal', value: v.amount == null ? '' : Number(v.amount).toFixed(2), placeholder: '0.00' });
   const date = input({ id: `${idPrefix}-date`, type: 'date', value: v.date || ctx.today() });
-  const card = select([['', 'Choose a card'], ...cards.map((c) => [c.id, c.status === 'archived' ? `${c.name} (archived)` : c.status === 'paused' ? `${c.name} (paused)` : c.name])], v.cardId || '', { id: `${idPrefix}-card` });
+  const card = select([['', 'Choose a card'], ...cards.map((c) => [c.id, c.status === 'archived' ? `${cardLabel(c)} (archived)` : c.status === 'paused' ? `${cardLabel(c)} (paused)` : cardLabel(c)])], v.cardId || '', { id: `${idPrefix}-card` });
   const cat = select(CATEGORIES, v.category || 'Other', { id: `${idPrefix}-category` });
   const chan = segmented('How you paid', CHANNELS, v.channel || 'store');
   const note = input({ id: `${idPrefix}-note`, value: v.note || '', placeholder: 'Optional', autocapitalize: 'sentences' });
